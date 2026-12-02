@@ -101,10 +101,10 @@ def _grouped_json(feed_name: str = _FEED) -> str:
 
 
 _GROUPED_ROWS = [
-    ("Marketplace Items", "A bicycle", "https://www.facebook.com/marketplace/item/1", _D4),
-    ("Web pages you've visited off Facebook", "Some site", "https://example.org/article", _D3),
-    (_FEED, "Café", "https://www.facebook.com/p/2", _D2),
-    (_FEED, "Older post", "https://www.facebook.com/p/1", _D1),
+    ("Marketplace Items", "A bicycle", "https://www.facebook.com/marketplace/item/1", "", _D4),
+    ("Web pages you've visited off Facebook", "Some site", "https://example.org/article", "", _D3),
+    (_FEED, "Café", "https://www.facebook.com/p/2", "", _D2),
+    (_FEED, "Older post", "https://www.facebook.com/p/1", "", _D1),
 ]
 
 
@@ -135,9 +135,9 @@ _GROUPED_PAGE = "<html><body><main>" + _group(
 ) + "</main></body></html>"
 
 _GROUPED_HTML_ROWS = [
-    ("Marketplace Items", "A bicycle", "https://www.facebook.com/marketplace/item/1", "2023-11-17 22:13:20"),
-    (_FEED, "Newer post", "https://www.facebook.com/p/2", "2023-11-15 22:13:20"),
-    (_FEED, "Older post", "https://www.facebook.com/p/1", "2023-11-14 22:13:20"),
+    ("Marketplace Items", "A bicycle", "https://www.facebook.com/marketplace/item/1", "", "2023-11-17 22:13:20"),
+    (_FEED, "Newer post", "https://www.facebook.com/p/2", "", "2023-11-15 22:13:20"),
+    (_FEED, "Older post", "https://www.facebook.com/p/1", "", "2023-11-14 22:13:20"),
 ]
 
 
@@ -235,9 +235,9 @@ _FEED_RECORD = json.dumps({
 })
 
 _FEED_ROWS = [
-    ("Videos", "A video", "https://www.facebook.com/v/3", _D3),
-    ("Posts", "Café", "https://www.facebook.com/p/2", _D2),
-    ("Posts", "Older post", "https://www.facebook.com/p/1", _D1),
+    ("Videos", "A video", "https://www.facebook.com/v/3", "", _D3),
+    ("Posts", "Café", "https://www.facebook.com/p/2", "", _D2),
+    ("Posts", "Older post", "https://www.facebook.com/p/1", "", _D1),
 ]
 
 # ads: a list of records with an Ad (value + href) and a Time entry, no
@@ -254,8 +254,8 @@ _ADS_RECORDS = json.dumps([
 ])
 
 _ADS_ROWS = [
-    ("Ads", "Café", "https://www.facebook.com/ads/2", _D4),
-    ("Ads", "An advertiser", "https://www.facebook.com/ads/1", _D1),
+    ("Ads", "Café", "https://www.facebook.com/ads/2", "", _D4),
+    ("Ads", "An advertiser", "https://www.facebook.com/ads/1", "", _D1),
 ]
 
 # shows_you_have_watched: records with Title and URL (href) and a record-level timestamp.
@@ -273,8 +273,8 @@ _SHOWS_RECORDS = json.dumps([
 _SHOWS = "Videos you have watched"
 
 _SHOWS_ROWS = [
-    (_SHOWS, "A show", "https://www.facebook.com/s/1", _D3),
-    (_SHOWS, "Another show", "https://www.facebook.com/s/2", _D2),
+    (_SHOWS, "A show", "https://www.facebook.com/s/1", "", _D3),
+    (_SHOWS, "Another show", "https://www.facebook.com/s/2", "", _D2),
 ]
 
 
@@ -328,9 +328,9 @@ _FEED_PAGE = (
 )
 
 _FEED_HTML_ROWS = [
-    ("Videos", "A video", "https://www.facebook.com/v/3", "2023-11-16 22:13:20"),
-    ("Posts", "Newer post", "https://www.facebook.com/p/2", "2023-11-15 22:13:20"),
-    ("Posts", "Older post", "https://www.facebook.com/p/1", "2023-11-14 22:13:20"),
+    ("Videos", "A video", "https://www.facebook.com/v/3", "", "2023-11-16 22:13:20"),
+    ("Posts", "Newer post", "https://www.facebook.com/p/2", "", "2023-11-15 22:13:20"),
+    ("Posts", "Older post", "https://www.facebook.com/p/1", "", "2023-11-14 22:13:20"),
 ]
 
 # ads.html: the Ad row is a link row (anchor text = advertiser); the footer's
@@ -343,8 +343,8 @@ _ADS_PAGE = (
 )
 
 _ADS_HTML_ROWS = [
-    ("Ads", "Another advertiser", "https://www.facebook.com/ads/2", "2023-11-17 22:13:20"),
-    ("Ads", "An advertiser", "https://www.facebook.com/ads/1", "2023-11-14 22:13:20"),
+    ("Ads", "Another advertiser", "https://www.facebook.com/ads/2", "", "2023-11-17 22:13:20"),
+    ("Ads", "An advertiser", "https://www.facebook.com/ads/1", "", "2023-11-14 22:13:20"),
 ]
 
 # shows_you_have_watched.html: Title value row, URL link row, dated footer.
@@ -356,8 +356,8 @@ _SHOWS_PAGE = (
 )
 
 _SHOWS_HTML_ROWS = [
-    (_SHOWS, "A show", "https://www.facebook.com/s/1", "2023-11-16 22:13:20"),
-    (_SHOWS, "Another show", "https://www.facebook.com/s/2", "2023-11-15 22:13:20"),
+    (_SHOWS, "A show", "https://www.facebook.com/s/1", "", "2023-11-16 22:13:20"),
+    (_SHOWS, "Another show", "https://www.facebook.com/s/2", "", "2023-11-15 22:13:20"),
 ]
 
 
@@ -487,20 +487,30 @@ _ADS_VIEWED_PAGE = (
 )
 
 
+_ADS_VIEWED_ROWS = [
+    ("Ads", "Café", "https://www.facebook.com/ads/2", "", _D4),
+    ("Ads", "An advertiser", "https://www.facebook.com/ads/1", _LIBRARY, _D1),
+]
+_ADS_VIEWED_HTML_ROWS = [
+    ("Ads", "Another advertiser", "https://www.facebook.com/ads/2", "", "2023-11-17 22:13:20"),
+    ("Ads", "An advertiser", "https://www.facebook.com/ads/1", _LIBRARY, "2023-11-14 22:13:20"),
+]
+
+
 class TestAdsViewedPath:
     def test_json_ads_are_read_from_ads_information(self):
         errors: Counter = Counter()
         reader = _reader((_ADS_VIEWED_JSON, _ADS_VIEWED_RECORDS), errors=errors)
         df = facebook.content_shown_to_you_to_df(reader, errors)
         assert not errors
-        assert list(df.itertuples(index=False, name=None)) == _ADS_ROWS
+        assert list(df.itertuples(index=False, name=None)) == _ADS_VIEWED_ROWS
 
     def test_html_ads_are_read_from_ads_information(self):
         errors: Counter = Counter()
         reader = _reader((_ADS_VIEWED_HTML, _ADS_VIEWED_PAGE), errors=errors)
         df = facebook.content_shown_to_you_to_df(reader, errors, validation=_HTML_VALIDATION)
         assert not errors
-        assert list(df.itertuples(index=False, name=None)) == _ADS_HTML_ROWS
+        assert list(df.itertuples(index=False, name=None)) == _ADS_VIEWED_HTML_ROWS
 
     def test_old_and_new_ads_files_both_contribute(self):
         errors: Counter = Counter()
@@ -508,6 +518,7 @@ class TestAdsViewedPath:
         df = facebook.content_shown_to_you_to_df(reader, errors)
         assert not errors
         assert len(df) == 2 * len(_ADS_ROWS)
+        assert (df["Ad library link"] != "").sum() == 1
 
     def test_instagram_ads_viewed_path_is_not_read(self):
         errors: Counter = Counter()
@@ -522,6 +533,46 @@ class TestAdsViewedPath:
         assert "ads_information/ads_viewed.html" in inputs
 
 
+class TestAdLibraryLink:
+    def test_an_ad_without_a_library_link_keeps_its_row_json(self):
+        errors: Counter = Counter()
+        reader = _reader((_ADS_VIEWED_JSON, _ADS_VIEWED_RECORDS), errors=errors)
+        df = facebook.content_shown_to_you_to_df(reader, errors)
+        row = df[df["Name"] == "Café"].iloc[0]
+        assert row["Link"] == "https://www.facebook.com/ads/2"
+        assert row["Ad library link"] == ""
+
+    def test_an_ad_without_a_library_link_keeps_its_row_html(self):
+        errors: Counter = Counter()
+        reader = _reader((_ADS_VIEWED_HTML, _ADS_VIEWED_PAGE), errors=errors)
+        df = facebook.content_shown_to_you_to_df(reader, errors, validation=_HTML_VALIDATION)
+        row = df[df["Name"] == "Another advertiser"].iloc[0]
+        assert row["Link"] == "https://www.facebook.com/ads/2"
+        assert row["Ad library link"] == ""
+
+    def test_library_link_given_only_as_a_value_is_donated(self):
+        records = json.dumps([
+            {"media": [], "label_values": [
+                {"label": "Ad", "value": "An advertiser", "href": "https://www.facebook.com/ads/1"},
+                {"label": "Time", "timestamp_value": _T1},
+                {"label": "Ad library public URL", "value": _LIBRARY},
+            ]},
+        ])
+        errors: Counter = Counter()
+        reader = _reader((_ADS_VIEWED_JSON, records), errors=errors)
+        df = facebook.content_shown_to_you_to_df(reader, errors)
+        assert not errors
+        assert df["Ad library link"].tolist() == [_LIBRARY]
+
+    def test_posts_and_videos_have_an_empty_library_link(self):
+        errors: Counter = Counter()
+        reader = _reader((_FEED_JSON, _FEED_RECORD), errors=errors)
+        df = facebook.content_shown_to_you_to_df(reader, errors)
+        assert not errors
+        assert len(df) > 0
+        assert (df["Ad library link"] == "").all()
+
+
 # ---------------------------------------------------------------------------
 # Table contract: columns match the docstring, names are anonymized
 # ---------------------------------------------------------------------------
@@ -534,6 +585,10 @@ class TestContentShownTableContract:
         config = _table_config(facebook.content_shown_to_you_to_df)
         assert config["id"] == "facebook_content_shown_to_you"
         assert list(df.columns) == list(config["headers"])
+
+    def test_library_link_headers(self):
+        config = _table_config(facebook.content_shown_to_you_to_df)
+        assert config["headers"]["Ad library link"] == {"en": "Ad library link", "nl": "Link naar ad library"}
 
     def test_name_is_a_text_column_for_anonymization(self):
         reader = _reader((_GROUPED_JSON, _grouped_json()))

@@ -152,6 +152,10 @@
           "en": "Link",
           "nl": "Link"
         },
+        "Ad library link": {
+          "en": "Ad library link",
+          "nl": "Link naar ad library"
+        },
         "Date": {
           "en": "Date",
           "nl": "Datum en tijd"
@@ -177,6 +181,7 @@
           "Category": "The export's section or list name for the item (e.g. Posts that have been shown to you in your Feed, Posts, Videos, Ads, Videos you have watched, Marketplace Items).",
           "Name": "Name or title of the item as the export gives it.",
           "Link": "URL of the item (the share URL for web pages opened off Facebook).",
+          "Ad library link": "Address of the ad in Meta's public Ad Library, where the export gives one; empty for posts and videos.",
           "Date": "ISO 8601 timestamp of when the item was shown or watched."
         }
       }

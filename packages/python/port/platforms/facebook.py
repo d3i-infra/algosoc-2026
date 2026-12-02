@@ -982,7 +982,10 @@ def _ads_interests_html(reader: ZipArchiveReader, errors: Counter) -> pd.DataFra
     return pd.DataFrame()
 
 
-_CONTENT_SHOWN_COLUMNS = ["Category", "Name", "Link", "Date"]
+_CONTENT_SHOWN_COLUMNS = ["Category", "Name", "Link", "Ad library link", "Date"]
+
+#: The label of the entry that holds an ad's address in Meta's public Ad Library.
+_AD_LIBRARY_LABEL = "Ad library public URL"
 
 #: Categories of the split files that carry no list label of their own; worded
 #: as the grouped layout named the matching sections.
@@ -1040,7 +1043,7 @@ def content_shown_to_you_to_df(reader: ZipArchiveReader, errors: Counter, valida
     Returns
     -------
     pd.DataFrame
-        Columns: ``Category``, ``Name``, ``Link``, ``Date``, newest first.
+        Columns: ``Category``, ``Name``, ``Link``, ``Ad library link``, ``Date``, newest first.
         Empty DataFrame when the files are absent or parsing fails.
 
     Table documentation::
@@ -1052,6 +1055,7 @@ def content_shown_to_you_to_df(reader: ZipArchiveReader, errors: Counter, valida
             "Category": "The export's section or list name for the item (e.g. Posts that have been shown to you in your Feed, Posts, Videos, Ads, Videos you have watched, Marketplace Items).",
             "Name": "Name or title of the item as the export gives it.",
             "Link": "URL of the item (the share URL for web pages opened off Facebook).",
+            "Ad library link": "Address of the ad in Meta's public Ad Library, where the export gives one; empty for posts and videos.",
             "Date": "ISO 8601 timestamp of when the item was shown or watched."
           }
         }
@@ -1072,6 +1076,7 @@ def content_shown_to_you_to_df(reader: ZipArchiveReader, errors: Counter, valida
             "Category": {"en": "Category", "nl": "Categorie"},
             "Name": {"en": "Name", "nl": "Naam"},
             "Link": {"en": "Link", "nl": "Link"},
+            "Ad library link": {"en": "Ad library link", "nl": "Link naar ad library"},
             "Date": {"en": "Date", "nl": "Datum en tijd"}
           },
           "inputs": [
@@ -1095,9 +1100,9 @@ def content_shown_to_you_to_df(reader: ZipArchiveReader, errors: Counter, valida
 
 
 def _content_shown_json(reader: ZipArchiveReader, errors: Counter) -> pd.DataFrame:
-    datapoints: list[tuple[str, str, str, str]] = []
+    datapoints: list[tuple[str, str, str, str, str]] = []
 
-    sources: list[tuple[str, Callable[..., list[tuple[str, str, str, str]]]]] = [
+    sources: list[tuple[str, Callable[..., list[tuple[str, str, str, str, str]]]]] = [
         (_RECENTLY_VIEWED_JSON, _content_shown_grouped_json),
         (_CONTENT_SHOWN_FEED_JSON, _content_shown_feed_json),
         (_ADS_JSON, _content_shown_ads_json),
@@ -1120,7 +1125,7 @@ def _content_shown_json(reader: ZipArchiveReader, errors: Counter) -> pd.DataFra
     return pd.DataFrame()
 
 
-def _content_shown_grouped_json(d, errors: Counter) -> list[tuple[str, str, str, str]]:
+def _content_shown_grouped_json(d, errors: Counter) -> list[tuple[str, str, str, str, str]]:
     """Rows of the grouped ``recently_viewed`` file: ``{"recently_viewed":
     [group…]}`` where a group has ``entries`` or ``children`` (never both)."""
     rows = []
@@ -1135,12 +1140,13 @@ def _content_shown_grouped_json(d, errors: Counter) -> list[tuple[str, str, str,
                     category,
                     eh.fix_latin1_string(data.get("name", "")),
                     data.get("uri") or data.get("share") or "",
+                    "",
                     eh.epoch_to_datetime_string(entry["timestamp"], errors=errors),
                 ))
     return rows
 
 
-def _content_shown_feed_json(d, errors: Counter) -> list[tuple[str, str, str, str]]:
+def _content_shown_feed_json(d, errors: Counter) -> list[tuple[str, str, str, str, str]]:
     """Rows of the feed file: one record whose ``label_values`` are the lists
     (``{label: "Posts", vec: [{dict: [{label: "Event", value}, {label: "URL",
     value, href}, {label: "Time", timestamp_value}]}…]}``); the list label
@@ -1159,18 +1165,19 @@ def _content_shown_feed_json(d, errors: Counter) -> list[tuple[str, str, str, st
                         link = entry.get("href") or entry.get("value", "")
                     elif label == "Time":
                         date = eh.epoch_to_datetime_string(entry.get("timestamp_value", ""), errors=errors)
-                rows.append((category, eh.fix_latin1_string(name), link, date))
+                rows.append((category, eh.fix_latin1_string(name), link, "", date))
     return rows
 
 
-def _content_shown_records_json(d, category: str, name_label: str, errors: Counter) -> list[tuple[str, str, str, str]]:
+def _content_shown_records_json(d, category: str, name_label: str, errors: Counter) -> list[tuple[str, str, str, str, str]]:
     """Rows of a split file of ``{timestamp?, label_values: [{label, value,
     href?} | {label: "Time", timestamp_value}]}`` records: the name is the
     *name_label* value (its ``href``, if any, the link), a ``URL`` entry the
-    link, a ``Time`` entry the date, else the record's own ``timestamp``."""
+    link, an ``Ad library public URL`` entry the library link (``href``, else
+    ``value``), a ``Time`` entry the date, else the record's own ``timestamp``."""
     rows = []
     for record in _records(d):
-        name = link = ""
+        name = link = library = ""
         date = eh.epoch_to_datetime_string(record.get("timestamp", ""), errors=errors)
         for lv in record.get("label_values", []):
             label = lv.get("label")
@@ -1179,24 +1186,26 @@ def _content_shown_records_json(d, category: str, name_label: str, errors: Count
                 link = lv.get("href") or link
             elif label == "URL":
                 link = lv.get("href") or lv.get("value", "")
+            elif label == _AD_LIBRARY_LABEL:
+                library = lv.get("href") or lv.get("value", "")
             elif label == "Time":
                 date = eh.epoch_to_datetime_string(lv.get("timestamp_value", ""), errors=errors)
-        rows.append((category, eh.fix_latin1_string(name), link, date))
+        rows.append((category, eh.fix_latin1_string(name), link, library, date))
     return rows
 
 
-def _content_shown_ads_json(d, errors: Counter) -> list[tuple[str, str, str, str]]:
+def _content_shown_ads_json(d, errors: Counter) -> list[tuple[str, str, str, str, str]]:
     return _content_shown_records_json(d, _ADS_CATEGORY, "Ad", errors)
 
 
-def _content_shown_shows_json(d, errors: Counter) -> list[tuple[str, str, str, str]]:
+def _content_shown_shows_json(d, errors: Counter) -> list[tuple[str, str, str, str, str]]:
     return _content_shown_records_json(d, _SHOWS_WATCHED_CATEGORY, "Title", errors)
 
 
 def _content_shown_html(reader: ZipArchiveReader, errors: Counter) -> pd.DataFrame:
-    datapoints: list[tuple[str, str, str, str]] = []
+    datapoints: list[tuple[str, str, str, str, str]] = []
 
-    sources: list[tuple[str, Callable[..., list[tuple[str, str, str, str]]]]] = [
+    sources: list[tuple[str, Callable[..., list[tuple[str, str, str, str, str]]]]] = [
         (_RECENTLY_VIEWED_HTML, _content_shown_grouped_html),
         (_CONTENT_SHOWN_FEED_HTML, _content_shown_feed_html),
         (_ADS_HTML, _content_shown_ads_html),
@@ -1219,7 +1228,7 @@ def _content_shown_html(reader: ZipArchiveReader, errors: Counter) -> pd.DataFra
     return pd.DataFrame()
 
 
-def _content_shown_grouped_html(tree, errors: Counter) -> list[tuple[str, str, str, str]]:
+def _content_shown_grouped_html(tree, errors: Counter) -> list[tuple[str, str, str, str, str]]:
     """Rows of the grouped ``recently_viewed`` page. A record is a leaf
     ``section._a6-g`` (no section inside it): the name is the first non-empty
     div of its ``_a6-p`` body, the link the footer's anchor, the time the
@@ -1237,11 +1246,11 @@ def _content_shown_grouped_html(tree, errors: Counter) -> list[tuple[str, str, s
         name = name_divs[0].text.strip() if name_divs and name_divs[0].text else ""
         hrefs = eh.xpath_nodes(leaf, ".//footer//a/@href")
         link = str(hrefs[0]) if hrefs else ""
-        rows.append((category, name, link, date))
+        rows.append((category, name, link, "", date))
     return rows
 
 
-def _content_shown_feed_html(tree, errors: Counter) -> list[tuple[str, str, str, str]]:
+def _content_shown_feed_html(tree, errors: Counter) -> list[tuple[str, str, str, str, str]]:
     """Rows of the feed page. Each item is a leaf ``section._a6-g`` holding an
     Event / URL / Time table (the time a display timestamp in the cell, no
     footer); the items of a list sit inside a colspan label cell of the
@@ -1258,16 +1267,17 @@ def _content_shown_feed_html(tree, errors: Counter) -> list[tuple[str, str, str,
             category,
             values.get("Event", ""),
             hrefs.get("URL") or values.get("URL", ""),
+            "",
             eh.meta_html_timestamp_to_datetime_string(values.get("Time", ""), errors=errors),
         ))
     return rows
 
 
-def _content_shown_records_html(tree, category: str, name_label: str, errors: Counter) -> list[tuple[str, str, str, str]]:
+def _content_shown_records_html(tree, category: str, name_label: str, errors: Counter) -> list[tuple[str, str, str, str, str]]:
     """Rows of a split page of records: one top-level ``section._a6-g`` per
     record with a label/value table and a footer. The name is the
     *name_label* cell (its anchor, if it is a link row, the link), a ``URL``
-    row the link; the date is a ``Time`` cell when there is one (``ads``
+    row the link, an ``Ad library public URL`` row the library link; the date is a ``Time`` cell when there is one (``ads``
     writes an empty footer), else the footer's ``_a72d``."""
     rows = []
     for section in eh.xpath_nodes(tree, "//section[contains(@class, '_a6-g') and not(ancestor::section)]"):
@@ -1279,16 +1289,17 @@ def _content_shown_records_html(tree, category: str, name_label: str, errors: Co
             category,
             values.get(name_label, ""),
             hrefs.get(name_label) or hrefs.get("URL") or values.get("URL", ""),
+            hrefs.get(_AD_LIBRARY_LABEL) or values.get(_AD_LIBRARY_LABEL, ""),
             date or _section_timestamp(section, errors),
         ))
     return rows
 
 
-def _content_shown_ads_html(tree, errors: Counter) -> list[tuple[str, str, str, str]]:
+def _content_shown_ads_html(tree, errors: Counter) -> list[tuple[str, str, str, str, str]]:
     return _content_shown_records_html(tree, _ADS_CATEGORY, "Ad", errors)
 
 
-def _content_shown_shows_html(tree, errors: Counter) -> list[tuple[str, str, str, str]]:
+def _content_shown_shows_html(tree, errors: Counter) -> list[tuple[str, str, str, str, str]]:
     return _content_shown_records_html(tree, _SHOWS_WATCHED_CATEGORY, "Title", errors)
 
 
