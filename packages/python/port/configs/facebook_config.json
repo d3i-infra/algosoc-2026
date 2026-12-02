@@ -452,6 +452,10 @@
           "en": "URL",
           "nl": "URL"
         },
+        "Ad library URL": {
+          "en": "Ad library URL",
+          "nl": "URL in ad library"
+        },
         "Timestamp": {
           "en": "Date",
           "nl": "Datum en tijd"
@@ -463,12 +467,13 @@
       ],
       "extractor": "advertisers_youve_interacted_with_to_df",
       "documentation": {
-        "summary": "Each row represents an ad the participant clicked or engaged with on Facebook, including the action taken, ad title, URL, and timestamp.",
+        "summary": "Each row represents an ad the participant clicked or engaged with on Facebook, including the action taken, ad title, URL, ad library URL, and timestamp.",
         "source_file": "ads_information/advertisers_you've_interacted_with.json / advertisers_you've_interacted_with.html",
         "columns": {
           "Action": "Type of interaction with the ad (e.g. Click).",
           "Title": "Title of the ad interacted with.",
           "URL": "URL of the ad or post interacted with.",
+          "Ad library URL": "Link to the ad in the Meta Ad Library, when the export gives one; empty otherwise.",
           "Timestamp": "ISO 8601 timestamp of when the interaction occurred."
         }
       }

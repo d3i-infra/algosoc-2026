@@ -4093,18 +4093,20 @@ def advertisers_youve_interacted_with_to_df(reader: ZipArchiveReader, errors: Co
     Returns
     -------
     pd.DataFrame
-        Columns: ``Action``, ``Title``, ``URL``, ``Timestamp``.
+        Columns: ``Action``, ``Title``, ``URL``, ``Ad library URL``,
+        ``Timestamp``.
         Empty DataFrame when the file is absent or parsing fails.
 
     Table documentation::
 
         {
-          "summary": "Each row represents an ad the participant clicked or engaged with on Facebook, including the action taken, ad title, URL, and timestamp.",
+          "summary": "Each row represents an ad the participant clicked or engaged with on Facebook, including the action taken, ad title, URL, ad library URL, and timestamp.",
           "source_file": "ads_information/advertisers_you've_interacted_with.json / advertisers_you've_interacted_with.html",
           "columns": {
             "Action": "Type of interaction with the ad (e.g. Click).",
             "Title": "Title of the ad interacted with.",
             "URL": "URL of the ad or post interacted with.",
+            "Ad library URL": "Link to the ad in the Meta Ad Library, when the export gives one; empty otherwise.",
             "Timestamp": "ISO 8601 timestamp of when the interaction occurred."
           }
         }
@@ -4125,6 +4127,7 @@ def advertisers_youve_interacted_with_to_df(reader: ZipArchiveReader, errors: Co
             "Action": {"en": "Action", "nl": "Actie"},
             "Title": {"en": "Title", "nl": "Titel"},
             "URL": {"en": "URL", "nl": "URL"},
+            "Ad library URL": {"en": "Ad library URL", "nl": "URL in ad library"},
             "Timestamp": {"en": "Date", "nl": "Datum en tijd"}
           },
           "inputs": [
@@ -4149,19 +4152,22 @@ def _advertisers_youve_interacted_with_json(reader: ZipArchiveReader, errors: Co
     datapoints = []
 
     try:
-        for item in d:
-            label_values = item.get("label_values", [])
-            lv_map = {}
-            for lv in label_values:
-                lv_map[lv.get("label", "")] = lv.get("value", "")
+        for item in _records(d):
+            entries = {lv.get("label", ""): lv for lv in item.get("label_values", [])}
+
+            def link(label: str) -> str:
+                entry = entries.get(label, {})
+                return entry.get("href") or entry.get("value") or ""
+
             datapoints.append((
-                eh.fix_latin1_string(lv_map.get("Action", "")),
-                eh.fix_latin1_string(lv_map.get("Title", "")),
-                lv_map.get("URL", ""),
+                eh.fix_latin1_string(entries.get("Action", {}).get("value", "")),
+                eh.fix_latin1_string(entries.get("Title", {}).get("value", "")),
+                link("URL"),
+                link(_AD_LIBRARY_LABEL),
                 eh.epoch_to_datetime_string(item.get("timestamp", ""), errors=errors),
             ))
 
-        out = pd.DataFrame(datapoints, columns=["Action", "Title", "URL", "Timestamp"]) #pyright: ignore
+        out = pd.DataFrame(datapoints, columns=["Action", "Title", "URL", "Ad library URL", "Timestamp"]) #pyright: ignore
 
     except Exception as e:
         logger.error("Exception caught: %s", e)
@@ -4183,36 +4189,18 @@ def _advertisers_youve_interacted_with_html(reader: ZipArchiveReader, errors: Co
         # Each top-level section contains a table with key-value rows and a footer with timestamp
         sections = eh.xpath_nodes(tree, "//section[contains(@class, '_a6-g') and .//table and .//footer]")
         for section in sections:
-            kv_rows = section.xpath(".//tr[td[contains(@class, '_a6_q') and not(@colspan)] and td[contains(@class, '_a6_r')]]")
-            lv_map = {}
-            for row in kv_rows:
-                label_td = row.xpath("td[contains(@class, '_a6_q')]")
-                value_td = row.xpath("td[contains(@class, '_a6_r')]")
-                label = label_td[0].text.strip() if label_td and label_td[0].text else ""
-                value = value_td[0].text.strip() if value_td and value_td[0].text else ""
-                if label:
-                    lv_map[label] = value
-
-            # URL is in a colspan td with an <a> tag
-            url_anchors = section.xpath(".//td[contains(@class, '_a6_q') and @colspan]//a/@href")
-            url = ""
-            for href in url_anchors:
-                if href:
-                    url = href
-                    break
-
-            # Timestamp from footer
-            timestamp = _section_timestamp(section, errors)
+            values, hrefs = _leaf_fields(section)
 
             datapoints.append((
-                lv_map.get("Action", ""),
-                lv_map.get("Title", ""),
-                url,
-                timestamp,
+                values.get("Action", ""),
+                values.get("Title", ""),
+                hrefs.get("URL") or values.get("URL", ""),
+                hrefs.get(_AD_LIBRARY_LABEL) or values.get(_AD_LIBRARY_LABEL, ""),
+                _section_timestamp(section, errors),
             ))
 
         if datapoints:
-            return pd.DataFrame(datapoints, columns=["Action", "Title", "URL", "Timestamp"])  # pyright: ignore
+            return pd.DataFrame(datapoints, columns=["Action", "Title", "URL", "Ad library URL", "Timestamp"])  # pyright: ignore
 
     except Exception as e:
         logger.error("Exception caught: %s", e)
