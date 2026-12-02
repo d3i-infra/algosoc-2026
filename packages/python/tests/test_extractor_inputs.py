@@ -526,6 +526,8 @@ _COMPUTED_SHAPES: list[tuple[str, str, str]] = [
     ("instagram", "_subscription_for_no_ads_json", "subscription_for_no_ads.json"),
     ("facebook", "content_shown_to_you_to_df", "logged_information/interactions/ads.json"),
     ("facebook", "content_shown_to_you_to_df", "logged_information/interactions/ads.html"),
+    ("facebook", "content_shown_to_you_to_df", "ads_information/ads_viewed.json"),
+    ("facebook", "content_shown_to_you_to_df", "ads_information/ads_viewed.html"),
     ("facebook", "profile_visits_to_df", "logged_information/interactions/profile_visits.json"),
     ("facebook", "profile_visits_to_df", "logged_information/interactions/recently_visited.html"),
     ("facebook", "your_activity_off_meta_to_df", "apps_and_websites_off_of_facebook/your_activity_off_meta_technologies.html"),

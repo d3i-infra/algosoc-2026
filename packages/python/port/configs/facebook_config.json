@@ -159,18 +159,20 @@
       },
       "inputs": [
         "logged_information/interactions/ads.json",
+        "ads_information/ads_viewed.json",
         "logged_information/interactions/content_that_has_been_shown_to_you_in_your_feed.json",
         "logged_information/interactions/recently_viewed.json",
         "logged_information/interactions/shows_you_have_watched.json",
         "logged_information/interactions/ads.html",
+        "ads_information/ads_viewed.html",
         "logged_information/interactions/content_that_has_been_shown_to_you_in_your_feed.html",
         "logged_information/interactions/recently_viewed.html",
         "logged_information/interactions/shows_you_have_watched.html"
       ],
       "extractor": "content_shown_to_you_to_df",
       "documentation": {
-        "summary": "Each row is an item Facebook showed the participant or the participant watched in roughly the last 90 days: posts shown in the feed, videos watched, ads shown, Marketplace items viewed, web pages opened off Facebook. Read from the grouped recently_viewed file (exports up to June 2026) and, from September 2026, from the split content_that_has_been_shown_to_you_in_your_feed (Posts / Videos / Links lists), ads and shows_you_have_watched files; every file present contributes rows. Marketplace activity counters that carry only a date are not rows.",
-        "source_file": "logged_information/interactions/recently_viewed.json (grouped, up to June 2026); content_that_has_been_shown_to_you_in_your_feed.json + ads.json + shows_you_have_watched.json (split, from September 2026); .html twins",
+        "summary": "Each row is an item Facebook showed the participant or the participant watched in roughly the last 90 days: posts shown in the feed, videos watched, ads shown, Marketplace items viewed, web pages opened off Facebook. Read from the grouped recently_viewed file (exports up to June 2026) and, from September 2026, from the split content_that_has_been_shown_to_you_in_your_feed (Posts / Videos / Links lists), ads and shows_you_have_watched files (ads from December 2026 are in ads_information/ads_viewed); every file present contributes rows. Marketplace activity counters that carry only a date are not rows.",
+        "source_file": "logged_information/interactions/recently_viewed.json (grouped, up to June 2026); content_that_has_been_shown_to_you_in_your_feed.json + ads.json + shows_you_have_watched.json (split, from September 2026); ads_information/ads_viewed.json (ads, from December 2026); .html twins",
         "columns": {
           "Category": "The export's section or list name for the item (e.g. Posts that have been shown to you in your Feed, Posts, Videos, Ads, Videos you have watched, Marketplace Items).",
           "Name": "Name or title of the item as the export gives it.",
@@ -737,7 +739,7 @@
       "extractor": "who_youve_followed_to_df",
       "documentation": {
         "summary": "Each row represents a Facebook profile or page that the participant follows, including the name and the time they started following.",
-        "source_file": "who_you_ve_followed.json / who_you've_followed.html",
+        "source_file": "who_you've_followed.json / who_you've_followed.html",
         "columns": {
           "Name": "Name of the followed profile or page.",
           "Timestamp": "ISO 8601 timestamp of when the participant started following."
@@ -809,7 +811,7 @@
       "extractor": "pages_youve_liked_to_df",
       "documentation": {
         "summary": "Each row represents a Facebook Page the participant has liked, including the page name, URL, and timestamp.",
-        "source_file": "pages_you_ve_liked.json / pages_you've_liked.html",
+        "source_file": "pages_you've_liked.json / pages_you've_liked.html",
         "columns": {
           "Name": "Name of the liked Facebook Page.",
           "URL": "URL of the liked Facebook Page.",

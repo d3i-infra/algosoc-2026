@@ -451,6 +451,77 @@ class TestContentShownSplitHtml:
         assert df.empty
         assert not errors
 
+
+# ---------------------------------------------------------------------------
+# Content shown: ads from ads_information/ads_viewed (December 2026)
+# ---------------------------------------------------------------------------
+
+_ADS_VIEWED_JSON = "export/ads_information/ads_viewed.json"
+_ADS_VIEWED_HTML = "export/ads_information/ads_viewed.html"
+_LIBRARY = "https://www.facebook.com/ads/library/?id=111"
+
+# ads_viewed (December 2026): the September records without fbid, plus an
+# "Ad library public URL" entry that carries no value for some ads.
+_ADS_VIEWED_RECORDS = json.dumps([
+    {"media": [], "label_values": [
+        {"label": "Ad", "value": "An advertiser", "href": "https://www.facebook.com/ads/1"},
+        {"label": "Time", "timestamp_value": _T1},
+        {"label": "Ad library public URL", "value": _LIBRARY, "href": _LIBRARY},
+    ]},
+    {"media": [], "label_values": [
+        {"label": "Ad", "value": _MOJIBAKE, "href": "https://www.facebook.com/ads/2"},
+        {"label": "Time", "timestamp_value": _T4},
+        {"label": "Ad library public URL"},
+    ]},
+])
+
+# ads_viewed.html: the library link is a third link row; the page omits it when there is none.
+_ADS_VIEWED_PAGE = (
+    _MAIN_OPEN
+    + _record_section(_link_row("Ad", "https://www.facebook.com/ads/1", "An advertiser")
+                      + _value_row("Time", "Nov 14, 2023 10:13:20 pm")
+                      + _link_row("Ad library public URL", _LIBRARY, _LIBRARY), "")
+    + _record_section(_link_row("Ad", "https://www.facebook.com/ads/2", "Another advertiser")
+                      + _value_row("Time", "Nov 17, 2023 10:13:20 pm"), "")
+    + _MAIN_CLOSE
+)
+
+
+class TestAdsViewedPath:
+    def test_json_ads_are_read_from_ads_information(self):
+        errors: Counter = Counter()
+        reader = _reader((_ADS_VIEWED_JSON, _ADS_VIEWED_RECORDS), errors=errors)
+        df = facebook.content_shown_to_you_to_df(reader, errors)
+        assert not errors
+        assert list(df.itertuples(index=False, name=None)) == _ADS_ROWS
+
+    def test_html_ads_are_read_from_ads_information(self):
+        errors: Counter = Counter()
+        reader = _reader((_ADS_VIEWED_HTML, _ADS_VIEWED_PAGE), errors=errors)
+        df = facebook.content_shown_to_you_to_df(reader, errors, validation=_HTML_VALIDATION)
+        assert not errors
+        assert list(df.itertuples(index=False, name=None)) == _ADS_HTML_ROWS
+
+    def test_old_and_new_ads_files_both_contribute(self):
+        errors: Counter = Counter()
+        reader = _reader((_ADS_JSON, _ADS_RECORDS), (_ADS_VIEWED_JSON, _ADS_VIEWED_RECORDS), errors=errors)
+        df = facebook.content_shown_to_you_to_df(reader, errors)
+        assert not errors
+        assert len(df) == 2 * len(_ADS_ROWS)
+
+    def test_instagram_ads_viewed_path_is_not_read(self):
+        errors: Counter = Counter()
+        reader = _reader(("export/ads_information/ads_and_topics/ads_viewed.json", _ADS_VIEWED_RECORDS), errors=errors)
+        df = facebook.content_shown_to_you_to_df(reader, errors)
+        assert not errors
+        assert df.empty
+
+    def test_inputs_declare_the_new_paths(self):
+        inputs = _table_config(facebook.content_shown_to_you_to_df)["inputs"]
+        assert "ads_information/ads_viewed.json" in inputs
+        assert "ads_information/ads_viewed.html" in inputs
+
+
 # ---------------------------------------------------------------------------
 # Table contract: columns match the docstring, names are anonymized
 # ---------------------------------------------------------------------------

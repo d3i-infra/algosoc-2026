@@ -276,7 +276,7 @@ def who_youve_followed_to_df(reader: ZipArchiveReader, errors: Counter, validati
 
         {
           "summary": "Each row represents a Facebook profile or page that the participant follows, including the name and the time they started following.",
-          "source_file": "who_you_ve_followed.json / who_you've_followed.html",
+          "source_file": "who_you've_followed.json / who_you've_followed.html",
           "columns": {
             "Name": "Name of the followed profile or page.",
             "Timestamp": "ISO 8601 timestamp of when the participant started following."
@@ -995,6 +995,8 @@ _CONTENT_SHOWN_FEED_JSON = "logged_information/interactions/content_that_has_bee
 _CONTENT_SHOWN_FEED_HTML = "logged_information/interactions/content_that_has_been_shown_to_you_in_your_feed.html"
 _ADS_JSON = "logged_information/interactions/ads.json"
 _ADS_HTML = "logged_information/interactions/ads.html"
+_ADS_VIEWED_JSON = "ads_information/ads_viewed.json"
+_ADS_VIEWED_HTML = "ads_information/ads_viewed.html"
 _SHOWS_WATCHED_JSON = "logged_information/interactions/shows_you_have_watched.json"
 _SHOWS_WATCHED_HTML = "logged_information/interactions/shows_you_have_watched.html"
 
@@ -1022,6 +1024,8 @@ def content_shown_to_you_to_df(reader: ZipArchiveReader, errors: Counter, valida
     rows concatenated. ``shows_that_you_have_not_finished_watching`` and
     ``time_spent_watching_facebook_shows`` are candidates for this table
     awaiting the researcher decision; ``items_viewed`` stays its own table.
+    From December 2026 the ads are read from ``ads_information/ads_viewed``
+    instead; both locations are read when present.
 
     Parameters
     ----------
@@ -1042,8 +1046,8 @@ def content_shown_to_you_to_df(reader: ZipArchiveReader, errors: Counter, valida
     Table documentation::
 
         {
-          "summary": "Each row is an item Facebook showed the participant or the participant watched in roughly the last 90 days: posts shown in the feed, videos watched, ads shown, Marketplace items viewed, web pages opened off Facebook. Read from the grouped recently_viewed file (exports up to June 2026) and, from September 2026, from the split content_that_has_been_shown_to_you_in_your_feed (Posts / Videos / Links lists), ads and shows_you_have_watched files; every file present contributes rows. Marketplace activity counters that carry only a date are not rows.",
-          "source_file": "logged_information/interactions/recently_viewed.json (grouped, up to June 2026); content_that_has_been_shown_to_you_in_your_feed.json + ads.json + shows_you_have_watched.json (split, from September 2026); .html twins",
+          "summary": "Each row is an item Facebook showed the participant or the participant watched in roughly the last 90 days: posts shown in the feed, videos watched, ads shown, Marketplace items viewed, web pages opened off Facebook. Read from the grouped recently_viewed file (exports up to June 2026) and, from September 2026, from the split content_that_has_been_shown_to_you_in_your_feed (Posts / Videos / Links lists), ads and shows_you_have_watched files (ads from December 2026 are in ads_information/ads_viewed); every file present contributes rows. Marketplace activity counters that carry only a date are not rows.",
+          "source_file": "logged_information/interactions/recently_viewed.json (grouped, up to June 2026); content_that_has_been_shown_to_you_in_your_feed.json + ads.json + shows_you_have_watched.json (split, from September 2026); ads_information/ads_viewed.json (ads, from December 2026); .html twins",
           "columns": {
             "Category": "The export's section or list name for the item (e.g. Posts that have been shown to you in your Feed, Posts, Videos, Ads, Videos you have watched, Marketplace Items).",
             "Name": "Name or title of the item as the export gives it.",
@@ -1072,10 +1076,12 @@ def content_shown_to_you_to_df(reader: ZipArchiveReader, errors: Counter, valida
           },
           "inputs": [
             "logged_information/interactions/ads.json",
+            "ads_information/ads_viewed.json",
             "logged_information/interactions/content_that_has_been_shown_to_you_in_your_feed.json",
             "logged_information/interactions/recently_viewed.json",
             "logged_information/interactions/shows_you_have_watched.json",
             "logged_information/interactions/ads.html",
+            "ads_information/ads_viewed.html",
             "logged_information/interactions/content_that_has_been_shown_to_you_in_your_feed.html",
             "logged_information/interactions/recently_viewed.html",
             "logged_information/interactions/shows_you_have_watched.html"
@@ -1095,6 +1101,7 @@ def _content_shown_json(reader: ZipArchiveReader, errors: Counter) -> pd.DataFra
         (_RECENTLY_VIEWED_JSON, _content_shown_grouped_json),
         (_CONTENT_SHOWN_FEED_JSON, _content_shown_feed_json),
         (_ADS_JSON, _content_shown_ads_json),
+        (_ADS_VIEWED_JSON, _content_shown_ads_json),
         (_SHOWS_WATCHED_JSON, _content_shown_shows_json),
     ]
     for member, read in sources:
@@ -1193,6 +1200,7 @@ def _content_shown_html(reader: ZipArchiveReader, errors: Counter) -> pd.DataFra
         (_RECENTLY_VIEWED_HTML, _content_shown_grouped_html),
         (_CONTENT_SHOWN_FEED_HTML, _content_shown_feed_html),
         (_ADS_HTML, _content_shown_ads_html),
+        (_ADS_VIEWED_HTML, _content_shown_ads_html),
         (_SHOWS_WATCHED_HTML, _content_shown_shows_html),
     ]
     for member, read in sources:
@@ -2208,7 +2216,7 @@ def pages_youve_liked_to_df(reader: ZipArchiveReader, errors: Counter, validatio
 
         {
           "summary": "Each row represents a Facebook Page the participant has liked, including the page name, URL, and timestamp.",
-          "source_file": "pages_you_ve_liked.json / pages_you've_liked.html",
+          "source_file": "pages_you've_liked.json / pages_you've_liked.html",
           "columns": {
             "Name": "Name of the liked Facebook Page.",
             "URL": "URL of the liked Facebook Page.",
