@@ -51,7 +51,7 @@ import logging
 import re
 from collections import Counter
 from datetime import datetime
-from typing import Callable
+from typing import Callable, Iterable, Iterator
 from urllib.parse import parse_qs, urlparse
 
 from lxml import etree
@@ -2511,10 +2511,36 @@ def _comments_html(reader: ZipArchiveReader, errors: Counter) -> pd.DataFrame:
     return pd.DataFrame()
 
 
+_LIKES_COLUMNS = ["Title", "Reaction", "Name", "Group", "URL", "Post title", "Timestamp"]
+_LIKES_JSON = "comments_and_reactions/likes_and_reactions.json"
+_LIKES_NUMBERED_JSON = r"(^|/)likes_and_reactions_\d+\.json$"
+_POST_TITLE_LABELS = ("Title", "Album title")
+
+_REACTION_WORDS = {"like": "Like", "love": "Love", "haha": "Haha", "wow": "Wow", "sorry": "Sad",
+                   "sad": "Sad", "anger": "Angry", "angry": "Angry", "none": ""}
+
+Key = int | str | None
+
+
+def _reaction_word(raw: str) -> str:
+    """The word donated for a reaction, whichever spelling the export used.
+
+    The numbered files write ``LIKE`` and ``SORRY``, the unnumbered file writes
+    ``Like`` and ``Sad`` and the HTML icons are named ``like`` and ``sorry``;
+    all of them map case-insensitively onto one spelling. ``none`` is no
+    reaction; any other word is capitalised.
+    """
+    word = (raw or "").strip()
+    return _REACTION_WORDS.get(word.lower(), word.capitalize())
+
+
 def likes_and_reactions_to_df(reader: ZipArchiveReader, errors: Counter, validation=None) -> pd.DataFrame:
     """Extract likes and reactions with titles from Facebook.
 
-    Reads ``likes_and_reactions_x`` numbered files.
+    Reads ``likes_and_reactions_x`` numbered files and, where the export has
+    it, the unnumbered ``likes_and_reactions.json``. Both JSON files are read
+    one record at a time. A like found in both, with the same timestamp, is
+    one row.
 
     Parameters
     ----------
@@ -2527,17 +2553,22 @@ def likes_and_reactions_to_df(reader: ZipArchiveReader, errors: Counter, validat
     Returns
     -------
     pd.DataFrame
-        Columns: ``Title``, ``Reaction``, ``Timestamp``.
-        Empty DataFrame when no matching files are found or parsing fails.
+        Columns: ``Title``, ``Reaction``, ``Name``, ``Group``, ``URL``,
+        ``Post title``, ``Timestamp``.
+        Empty DataFrame when no matching files are found.
 
     Table documentation::
 
         {
-          "summary": "Each row represents a post the participant liked or reacted to on Facebook, including the post title, reaction type, and timestamp.",
-          "source_file": "likes_and_reactions_1.json (and numbered variants) / likes_and_reactions_*.html",
+          "summary": "Each row represents a post the participant liked or reacted to on Facebook: the sentence describing the like, the reaction, who or what was liked and the time. A like found in both the numbered and the unnumbered JSON file is one row.",
+          "source_file": "likes_and_reactions_1.json (and numbered variants) + likes_and_reactions.json (unnumbered, where present) / likes_and_reactions_*.html",
           "columns": {
-            "Title": "Title of the post that was liked or reacted to.",
-            "Reaction": "Type of reaction (e.g. Like, Love, Haha).",
+            "Title": "Sentence describing the like, from the numbered files; empty for a like only the unnumbered file holds.",
+            "Reaction": "Type of reaction (Like, Love, Haha, Wow, Sad, Angry, Care).",
+            "Name": "Name of the owner or author of what was liked; empty when the export gives none.",
+            "Group": "Name of the group the post was made in; empty for a post outside a group.",
+            "URL": "Address of the post that was liked.",
+            "Post title": "Title of the post, or else of its album, where the export gives one.",
             "Timestamp": "ISO 8601 timestamp of when the reaction was made."
           }
         }
@@ -2557,9 +2588,14 @@ def likes_and_reactions_to_df(reader: ZipArchiveReader, errors: Counter, validat
           "headers": {
             "Title": {"en": "Title", "nl": "Titel"},
             "Reaction": {"en": "Reaction", "nl": "Reactie"},
+            "Name": {"en": "Name", "nl": "Naam"},
+            "Group": {"en": "Group", "nl": "Groep"},
+            "URL": {"en": "URL", "nl": "URL"},
+            "Post title": {"en": "Post title", "nl": "Titel van post"},
             "Timestamp": {"en": "Date", "nl": "Datum en tijd"}
           },
           "inputs": [
+            "comments_and_reactions/likes_and_reactions.json",
             "re:(^|/)likes_and_reactions_\\\\d+\\\\.json$",
             "re:(^|/)likes_and_reactions_\\\\d+\\\\.html$"
           ]
@@ -2571,33 +2607,135 @@ def likes_and_reactions_to_df(reader: ZipArchiveReader, errors: Counter, validat
     return _sort_by_date(_likes_and_reactions_json(reader, errors), "Timestamp")
 
 
+def _likes_entry(record: dict, label: str) -> dict:
+    """The first plain ``label_values`` entry of *record* with this label."""
+    for entry in record.get("label_values") or []:
+        if entry.get("label") == label:
+            return entry
+    return {}
+
+
+def _likes_block_name(record: dict, title: str) -> str:
+    """The ``Name`` inside the nested block of *record* titled *title*; ``""`` when there is none."""
+    for entry in record.get("label_values") or []:
+        if entry.get("title") != title:
+            continue
+        for inner in entry.get("dict") or []:
+            for item in inner.get("dict") or []:
+                if item.get("label") == "Name":
+                    return eh.fix_latin1_string(item.get("value") or "")
+    return ""
+
+
+def _likes_unnumbered_json(reader: ZipArchiveReader, errors: Counter) -> Iterator[tuple[int | None, list[str]]]:
+    """One ``(timestamp, row)`` per like of the unnumbered file, read one record at a time.
+
+    A record that cannot be read, or whose timestamp is a list or an object,
+    is counted and skipped; the rows of the others are kept. The row's
+    ``Title`` is empty: only the numbered files hold the sentence.
+    """
+    for record in reader.json_records(_LIKES_JSON):
+        try:
+            key = record.get("timestamp")
+            hash(key)
+            reaction = _reaction_word(_likes_entry(record, "Reaction").get("value") or "")
+            url_entry = _likes_entry(record, "URL")
+            url = url_entry.get("href") or url_entry.get("value") or ""
+            name = (eh.fix_latin1_string(_likes_entry(record, "Name").get("value") or "")
+                    or _likes_block_name(record, "Owner") or _likes_block_name(record, "Author"))
+            group = _likes_block_name(record, "Group")
+            post_title = ""
+            for label in _POST_TITLE_LABELS:
+                post_title = _likes_entry(record, label).get("value") or ""
+                if post_title:
+                    break
+            timestamp = eh.epoch_to_datetime_string(record.get("timestamp"), errors=errors)
+            row = ["", reaction, name, group, url, eh.fix_latin1_string(post_title), timestamp]
+            yield key, row
+        except Exception as e:
+            logger.error("Exception caught: %s", e)
+            errors[type(e).__name__] += 1
+
+
+def _likes_numbered_json(reader: ZipArchiveReader, errors: Counter) -> Iterator[tuple[int | None, str, str, str]]:
+    """One ``(timestamp, sentence, reaction, datetime)`` per like of the numbered files.
+
+    The files are read one after another and each record on its own; a record
+    that cannot be read, or whose timestamp is a list or an object, is counted
+    and skipped.
+    """
+    for record in reader.json_records_all(_LIKES_NUMBERED_JSON):
+        try:
+            key = record.get("timestamp")
+            hash(key)
+            denested_dict = eh.dict_denester(record)
+            yield (
+                key,
+                eh.fix_latin1_string(eh.find_item(denested_dict, "title")),
+                _reaction_word(eh.fix_latin1_string(eh.find_item(denested_dict, "reaction-reaction"))),
+                eh.epoch_to_datetime_string(eh.find_item(denested_dict, "timestamp"), errors=errors),
+            )
+        except Exception as e:
+            logger.error("Exception caught: %s", e)
+            errors[type(e).__name__] += 1
+
+
+def _merge_likes(
+    unnumbered: Iterable[tuple[Key, list[str]]],
+    numbered: Iterable[tuple[Key, str, str, str]],
+) -> list[tuple[str, ...]]:
+    """Merge the likes of the unnumbered file with those of the numbered files.
+
+    A like in both files has the same timestamp, to the second. Every
+    unnumbered row is kept and indexed by its key. A numbered item whose key
+    belongs to exactly one unnumbered row that no item has claimed yet puts
+    its sentence into that row's ``Title`` and, if the row has none, its
+    reaction into ``Reaction``; the rows are changed in place as the items
+    arrive. If a second item claims the same row the match is not trustworthy:
+    the row gets its empty ``Title`` and its own ``Reaction`` back, the key is
+    ambiguous and every item with it is dropped. Items with any other key,
+    including none, are rows of their own. The numbered items are taken one at
+    a time and never collected; only the unnumbered rows are held.
+    """
+    rows: list[list[str]] = []
+    index: dict[Key, int] = {}
+    ambiguous: set[Key] = set()
+    own_reaction: dict[int, str] = {}  # rows an item has claimed, with the reaction the file gave
+
+    for key, row in unnumbered:
+        rows.append(row)
+        if key is None or key == "":
+            continue
+        if key in index:
+            ambiguous.add(key)
+        else:
+            index[key] = len(rows) - 1
+
+    extra: list[tuple[str, ...]] = []
+    for key, sentence, reaction, timestamp in numbered:
+        if key is not None and key != "" and key not in ambiguous and key in index:
+            position = index[key]
+            row = rows[position]
+            if position in own_reaction:
+                row[0] = ""
+                row[1] = own_reaction[position]
+                ambiguous.add(key)
+            else:
+                own_reaction[position] = row[1]
+                row[0] = sentence
+                if not row[1]:
+                    row[1] = reaction
+            continue
+        if key is not None and key != "" and key in ambiguous:
+            continue
+        extra.append((sentence, reaction, "", "", "", "", timestamp))
+
+    return [tuple(row) for row in rows] + extra
+
+
 def _likes_and_reactions_json(reader: ZipArchiveReader, errors: Counter) -> pd.DataFrame:
-    out = pd.DataFrame()
-    datapoints = []
-
-    results = reader.json_all(r"(^|/)likes_and_reactions_\d+\.json$")
-    if not results:
-        return pd.DataFrame()
-
-    try:
-        for result in results:
-            for item in result.data:
-                denested_dict = eh.dict_denester(item)
-
-                datapoints.append((
-                    eh.fix_latin1_string(eh.find_item(denested_dict, "title")),
-                    eh.fix_latin1_string(eh.find_item(denested_dict, "reaction-reaction")),
-                    eh.epoch_to_datetime_string(eh.find_item(denested_dict, "timestamp"), errors=errors),
-                ))
-
-    except Exception as e:
-        logger.error("Exception caught: %s", e)
-        errors[type(e).__name__] += 1
-        return pd.DataFrame()
-
-    out = pd.DataFrame(datapoints, columns=["Title", "Reaction", "Timestamp"]) #pyright: ignore
-
-    return out
+    rows = _merge_likes(_likes_unnumbered_json(reader, errors), _likes_numbered_json(reader, errors))
+    return pd.DataFrame(rows, columns=_LIKES_COLUMNS)  # pyright: ignore
 
 
 def _likes_and_reactions_html(reader: ZipArchiveReader, errors: Counter) -> pd.DataFrame:
@@ -2622,13 +2760,13 @@ def _likes_and_reactions_html(reader: ZipArchiveReader, errors: Counter) -> pd.D
                 if img:
                     fname = img[0].rsplit("/", 1)[-1] if "/" in img[0] else img[0]
                     reaction = fname.rsplit(".", 1)[0] if "." in fname else fname
-                    reaction = reaction.capitalize()
+                    reaction = _reaction_word(reaction)
                 timestamp = _section_timestamp(section, errors)
 
-                datapoints.append((title, reaction, timestamp))
+                datapoints.append((title, reaction, "", "", "", "", timestamp))
 
         if datapoints:
-            return pd.DataFrame(datapoints, columns=["Title", "Reaction", "Timestamp"])  # pyright: ignore
+            return pd.DataFrame(datapoints, columns=_LIKES_COLUMNS)  # pyright: ignore
 
     except Exception as e:
         logger.error("Exception caught: %s", e)
