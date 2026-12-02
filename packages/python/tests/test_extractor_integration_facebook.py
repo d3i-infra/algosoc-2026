@@ -482,7 +482,7 @@ def test_html_clock_agrees_with_json_for_the_same_account():
         frames[stem] = next(t.data_frame for t in result.tables if t.id == "facebook_likes_and_reactions")
     html = frames["facebook_html_self-alltime-2026-03"]
     json_times = frames["facebook_json_self-alltime-2026-03"].groupby("Title")["Timestamp"].agg(set)
-    matched = [(t, ts) for t, ts in zip(html["Title"], html["Timestamp"]) if t in json_times.index and ts]
+    matched = [(t, ts) for t, ts in zip(html["Title"], html["Timestamp"]) if t in json_times.index and ts and t]
     agree = sum(ts in json_times[t] for t, ts in matched)
     assert matched, "no like sentence occurs in both exports"
     assert agree / len(matched) > 0.97, f"{agree} of {len(matched)} HTML timestamps found in the JSON export"

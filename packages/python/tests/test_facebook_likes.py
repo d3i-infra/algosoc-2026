@@ -378,3 +378,140 @@ def test_name_and_url_are_redacted_columns():
 def test_inputs_declare_the_unnumbered_file():
     config = _table_config(facebook.likes_and_reactions_to_df)
     assert "comments_and_reactions/likes_and_reactions.json" in config["inputs"]
+
+
+_UNNUMBERED_HTML = "export/your_facebook_activity/comments_and_reactions/likes_and_reactions.html"
+
+
+def _value_row(label, value):
+    return f'<tr><td class="_a6_q">{label}</td><td class="_2piu _a6_r">{value}</td></tr>'
+
+
+def _link_row(label, href):
+    return f'<tr><td colspan="2" class="_a6_q">{label}<div><a target="_blank" href="{href}">{href}</a></div></td></tr>'
+
+
+def _nested_row(heading, name):
+    return ('<tr><td colspan="2" class="_a6_q"><div><section class="_3-95 _a6-g" aria-labelledby="x">'
+            f'<h2 class="_2ph_ _a6-h _a6-i" id="x">{heading}</h2><div class="_2pi8 _2pic _a6-p"><div>'
+            '<div class="_2ph_ _a6_q">Name</div><div><div><section class="_3-95 _a6-g">'
+            f'<div class="_2pi8 _2pic _a6-p">{name}</div></section></div></div></div></div></section></div></td></tr>')
+
+
+def _nested_table_row(heading, name):
+    """The second layout (the ten event blocks in the December export): the block is a
+    table of rows, and it carries its own Name and URL rows."""
+    return ('<tr><td colspan="2" class="_a6_q"><div><section class="_3-95 _a6-g" aria-labelledby="x">'
+            f'<h2 class="_2ph_ _a6-h _a6-i" id="x">{heading}</h2><div class="_2pi8 _2pic _a6-p"><section class="_3-95 _a6-g">'
+            '<div class="_2pi8 _2pic _a6-p"><table style="table-layout: fixed;"><tr><td colspan="2" class="_a6_q"><div>'
+            '<section class="_3-95 _a6-g"><div class="_2pi8 _2pic _a6-p"><section class="_3-95 _a6-g">'
+            '<div class="_2pi8 _2pic _a6-p"><table style="table-layout: fixed;">'
+            + _value_row("Name", name) + _value_row("Start time", "Nov 20, 2023 8:00:00 pm")
+            + _value_row("Description", "An event") + _link_row("URL", _EVENT_URL)
+            + '</table></div></section></div></section></div></td></tr></table></div></section></div></section></div></td></tr>')
+
+
+def _like_record_html(rows, when):
+    return ('<section class="_3-95 _a6-g"><div class="_2pi8 _2pic _a6-p"><section class="_3-95 _a6-g">'
+            f'<div class="_2pi8 _2pic _a6-p"><table style="table-layout: fixed;">{rows}</table></div></section></div>'
+            f'<footer class="_3-94 _a6-o"><div class="_a72d">{when}</div></footer></section>')
+
+
+_FLAT = _value_row("Reaction", "Like") + _link_row("URL", _URL1) + _value_row("Name", "Sam Sample")
+
+
+def _html_rows(unnumbered=None, numbered=None):
+    """Run the HTML path on made-up pages; returns (rows, errors)."""
+    errors: Counter = Counter()
+    entries = []
+    if unnumbered is not None:
+        entries.append((_UNNUMBERED_HTML, unnumbered))
+    if numbered is not None:
+        entries.append((_NUMBERED_HTML, numbered))
+    df = facebook.likes_and_reactions_to_df(_reader(*entries, errors=errors), errors, _HTML_VALIDATION)
+    return _rows(df), errors
+
+
+def test_html_unnumbered_only():
+    page = _page(
+        _like_record_html(_FLAT, _W1),
+        _like_record_html(_value_row("Reaction", "Love") + _link_row("URL", _URL2)
+                          + _nested_row("Group", "Some Group") + _nested_row("Author", "Alex Author"), _W2),
+    )
+    rows, errors = _html_rows(unnumbered=page)
+    assert not errors
+    assert rows == [("", "Love", "Alex Author", "Some Group", _URL2, "", _H2),
+                    ("", "Like", "Sam Sample", "", _URL1, "", _H1)]
+
+
+def test_html_owner_is_the_name():
+    rows, errors = _html_rows(unnumbered=_page(_like_record_html(
+        _value_row("Reaction", "Like") + _link_row("URL", _URL1) + _nested_row("Owner", "Sam Sample"), _W1)))
+    assert not errors
+    assert rows == [("", "Like", "Sam Sample", "", _URL1, "", _H1)]
+
+
+def test_html_same_like_in_both_pages_is_one_merged_row():
+    rows, errors = _html_rows(
+        unnumbered=_page(_like_record_html(_FLAT, _W1)),
+        numbered=_page(_numbered_like_html(_SENTENCE, "like", _W1), _numbered_like_html(_OTHER_SENTENCE, "love", _W2)))
+    assert not errors
+    assert rows == [(_OTHER_SENTENCE, "Love", "", "", "", "", _H2),
+                    (_SENTENCE, "Like", "Sam Sample", "", _URL1, "", _H1)]
+
+
+def test_html_numbered_reaction_fills_a_missing_one():
+    rows, errors = _html_rows(
+        unnumbered=_page(_like_record_html(_link_row("URL", _URL1) + _value_row("Name", "Sam Sample"), _W1)),
+        numbered=_page(_numbered_like_html(_SENTENCE, "love", _W1)))
+    assert not errors
+    assert rows == [(_SENTENCE, "Love", "Sam Sample", "", _URL1, "", _H1)]
+
+
+def test_html_numbered_only_is_unchanged_in_rows():
+    rows, errors = _html_rows(numbered=_page(_numbered_like_html(_SENTENCE, "like", _W1),
+                                             _numbered_like_html(_OTHER_SENTENCE, "love", _W2)))
+    assert not errors
+    assert rows == [(_OTHER_SENTENCE, "Love", "", "", "", "", _H2),
+                    (_SENTENCE, "Like", "", "", "", "", _H1)]
+
+
+@pytest.mark.parametrize("extra, expected", [
+    (_value_row("Title", "A headline"), "A headline"),
+    (_value_row("Album title", "An album"), "An album"),
+    ("", ""),
+])
+def test_html_post_title_is_the_title_or_else_the_album_title(extra, expected):
+    rows, errors = _html_rows(unnumbered=_page(_like_record_html(_FLAT + extra, _W1)))
+    assert not errors
+    assert rows == [("", "Like", "Sam Sample", "", _URL1, expected, _H1)]
+
+
+def test_html_group_written_as_a_nested_table():
+    record = (_value_row("Reaction", "Like") + _link_row("URL", _URL2)
+              + _nested_table_row("Group", "Some Event") + _nested_row("Author", "Alex Author"))
+    rows, errors = _html_rows(unnumbered=_page(_like_record_html(record, _W1)))
+    assert not errors
+    assert rows == [("", "Like", "Alex Author", "Some Event", _URL2, "", _H1)]
+
+
+def test_leaf_fields_default_still_reads_nested_rows():
+    record = _value_row("Reaction", "Like") + _link_row("URL", _URL2) + _nested_table_row("Group", "Some Event")
+    tree = facebook.etree.HTML(_page(_like_record_html(record, _W1)))
+    section = tree.xpath("//section[contains(@class, '_a6-g') and not(ancestor::section)]")[0]
+    values, _ = facebook._leaf_fields(section)
+    assert "Start time" in values
+    own_values, own_hrefs = facebook._leaf_fields(section, own_rows_only=True)
+    assert "Start time" not in own_values
+    assert own_hrefs == {"URL": _URL2}
+
+
+def test_html_a_numbered_page_that_cannot_be_parsed_does_not_drop_the_other_rows():
+    rows, errors = _html_rows(unnumbered=_page(_like_record_html(_FLAT, _W1)), numbered="")
+    assert rows == [("", "Like", "Sam Sample", "", _URL1, "", _H1)]
+    assert sum(errors.values()) == 1
+
+
+def test_inputs_declare_the_unnumbered_page():
+    config = _table_config(facebook.likes_and_reactions_to_df)
+    assert "comments_and_reactions/likes_and_reactions.html" in config["inputs"]

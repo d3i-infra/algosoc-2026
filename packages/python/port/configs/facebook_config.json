@@ -598,13 +598,14 @@
       },
       "inputs": [
         "comments_and_reactions/likes_and_reactions.json",
+        "comments_and_reactions/likes_and_reactions.html",
         "re:(^|/)likes_and_reactions_\\d+\\.json$",
         "re:(^|/)likes_and_reactions_\\d+\\.html$"
       ],
       "extractor": "likes_and_reactions_to_df",
       "documentation": {
         "summary": "Each row represents a post the participant liked or reacted to on Facebook: the sentence describing the like, the reaction, who or what was liked and the time. A like found in both the numbered and the unnumbered JSON file is one row.",
-        "source_file": "likes_and_reactions_1.json (and numbered variants) + likes_and_reactions.json (unnumbered, where present) / likes_and_reactions_*.html",
+        "source_file": "likes_and_reactions_1.json (and numbered variants) + likes_and_reactions.json (unnumbered, where present) / likes_and_reactions_*.html + likes_and_reactions.html (unnumbered, where present)",
         "columns": {
           "Title": "Sentence describing the like, from the numbered files; empty for a like only the unnumbered file holds.",
           "Reaction": "Type of reaction (Like, Love, Haha, Wow, Sad, Angry, Care).",

@@ -163,18 +163,24 @@ def _records(data) -> list:
     return []
 
 
-def _leaf_fields(node) -> tuple[dict[str, str], dict[str, str]]:
+def _leaf_fields(node, own_rows_only: bool = False) -> tuple[dict[str, str], dict[str, str]]:
     """Label → text and label → href of the label/value rows under *node*,
     the first occurrence of a label winning.
 
     A row is a ``_a6_q`` label cell beside a ``_a6_r`` value cell, or — for a
     link — a colspan label cell that holds the anchor itself (the anchor's
     text is the value, its ``href`` the link). A colspan cell that holds
-    neither (a list of nested records) is not a field.
+    neither (a list of nested records) is not a field. With *own_rows_only*
+    the rows inside a headed section (an Owner, Author or Group block nested
+    in the record) are skipped, so a block's own ``Name`` and ``URL`` rows are
+    never taken for the record's.
     """
     values: dict[str, str] = {}
     hrefs: dict[str, str] = {}
-    for row in eh.xpath_nodes(node, ".//tr[td[contains(@class, '_a6_q')]]"):
+    rows_xpath = ".//tr[td[contains(@class, '_a6_q')]]"
+    if own_rows_only:
+        rows_xpath = ".//tr[td[contains(@class, '_a6_q')] and not(ancestor::section[h2])]"
+    for row in eh.xpath_nodes(node, rows_xpath):
         label_td = eh.xpath_nodes(row, "td[contains(@class, '_a6_q')]")[0]
         label = label_td.text.strip() if label_td.text else ""
         if not label or label in values:
@@ -2513,6 +2519,7 @@ def _comments_html(reader: ZipArchiveReader, errors: Counter) -> pd.DataFrame:
 
 _LIKES_COLUMNS = ["Title", "Reaction", "Name", "Group", "URL", "Post title", "Timestamp"]
 _LIKES_JSON = "comments_and_reactions/likes_and_reactions.json"
+_LIKES_HTML = "comments_and_reactions/likes_and_reactions.html"
 _LIKES_NUMBERED_JSON = r"(^|/)likes_and_reactions_\d+\.json$"
 _POST_TITLE_LABELS = ("Title", "Album title")
 
@@ -2538,9 +2545,9 @@ def likes_and_reactions_to_df(reader: ZipArchiveReader, errors: Counter, validat
     """Extract likes and reactions with titles from Facebook.
 
     Reads ``likes_and_reactions_x`` numbered files and, where the export has
-    it, the unnumbered ``likes_and_reactions.json``. Both JSON files are read
-    one record at a time. A like found in both, with the same timestamp, is
-    one row.
+    it, the unnumbered ``likes_and_reactions.json`` (or ``.html``). Both JSON
+    files are read one record at a time; each HTML page is parsed whole. A like
+    found in both, with the same timestamp, is one row.
 
     Parameters
     ----------
@@ -2561,7 +2568,7 @@ def likes_and_reactions_to_df(reader: ZipArchiveReader, errors: Counter, validat
 
         {
           "summary": "Each row represents a post the participant liked or reacted to on Facebook: the sentence describing the like, the reaction, who or what was liked and the time. A like found in both the numbered and the unnumbered JSON file is one row.",
-          "source_file": "likes_and_reactions_1.json (and numbered variants) + likes_and_reactions.json (unnumbered, where present) / likes_and_reactions_*.html",
+          "source_file": "likes_and_reactions_1.json (and numbered variants) + likes_and_reactions.json (unnumbered, where present) / likes_and_reactions_*.html + likes_and_reactions.html (unnumbered, where present)",
           "columns": {
             "Title": "Sentence describing the like, from the numbered files; empty for a like only the unnumbered file holds.",
             "Reaction": "Type of reaction (Like, Love, Haha, Wow, Sad, Angry, Care).",
@@ -2596,6 +2603,7 @@ def likes_and_reactions_to_df(reader: ZipArchiveReader, errors: Counter, validat
           },
           "inputs": [
             "comments_and_reactions/likes_and_reactions.json",
+            "comments_and_reactions/likes_and_reactions.html",
             "re:(^|/)likes_and_reactions_\\\\d+\\\\.json$",
             "re:(^|/)likes_and_reactions_\\\\d+\\\\.html$"
           ]
@@ -2738,19 +2746,100 @@ def _likes_and_reactions_json(reader: ZipArchiveReader, errors: Counter) -> pd.D
     return pd.DataFrame(rows, columns=_LIKES_COLUMNS)  # pyright: ignore
 
 
-def _likes_and_reactions_html(reader: ZipArchiveReader, errors: Counter) -> pd.DataFrame:
-    results = reader.raw_all(r"(^|/)likes_and_reactions_\d+\.html$")
-    if not results:
-        return pd.DataFrame()
+def _nested_names_html(section) -> dict[str, str]:
+    """The name inside each headed block nested in one record of the unnumbered page.
 
-    datapoints = []
+    Every descendant ``section`` with an ``h2`` child is a block (``Owner``,
+    ``Author``, ``Group``), named by its heading. Its name is the value cell of
+    the first row of the block whose label reads ``Name`` (the block written as a
+    table of rows) or else the ``_a6-p`` div inside the div that follows the label
+    div reading ``Name``. A block without a name is left out.
+    """
+    names: dict[str, str] = {}
+    for block in eh.xpath_nodes(section, ".//section[h2]"):
+        heading_nodes = eh.xpath_nodes(block, "h2")
+        heading = heading_nodes[0].text.strip() if heading_nodes[0].text else ""
+        if not heading or heading in names:
+            continue
+        name = ""
+        cells = eh.xpath_nodes(
+            block, "(.//tr[td[contains(@class, '_a6_q') and normalize-space(text())='Name']])[1]"
+                   "/td[contains(@class, '_a6_r')]")
+        if cells:
+            name = cells[0].text.strip() if cells[0].text else ""
+        else:
+            divs = eh.xpath_nodes(
+                block, "(.//div[contains(@class, '_a6_q') and normalize-space(text())='Name'])[1]"
+                       "/following-sibling::div[1]//div[contains(@class, '_a6-p')]")
+            if divs:
+                name = divs[0].text.strip() if divs[0].text else ""
+        if name:
+            names[heading] = name
+    return names
 
+
+def _likes_unnumbered_html(reader: ZipArchiveReader, errors: Counter) -> list[tuple[Key, list[str]]]:
+    """One ``(timestamp, row)`` per like of the unnumbered page.
+
+    The page is parsed whole and let go before the rows are returned, so only
+    the rows are held. A page that cannot be read or parsed is counted once and
+    yields nothing; a record that cannot be read is counted and skipped, and
+    the rows of the others are kept. The row's ``Title`` is empty: only the
+    numbered pages hold the sentence.
+    """
+    result = reader.raw(_LIKES_HTML)
+    if not result.found:
+        return []
+    rows: list[tuple[Key, list[str]]] = []
     try:
-        for result in results:
-            tree = etree.HTML(result.data.read())
+        tree = etree.HTML(result.data.read())
+        sections = eh.xpath_nodes(tree, "//section[contains(@class, '_a6-g') and not(ancestor::section)]")
+        for section in sections:
+            try:
+                values, hrefs = _leaf_fields(section, own_rows_only=True)
+                nested = _nested_names_html(section)
+                post_title = ""
+                for label in _POST_TITLE_LABELS:
+                    post_title = values.get(label, "")
+                    if post_title:
+                        break
+                timestamp = _section_timestamp(section, errors)
+                row = [
+                    "",
+                    _reaction_word(values.get("Reaction", "")),
+                    values.get("Name", "") or nested.get("Owner", "") or nested.get("Author", ""),
+                    nested.get("Group", ""),
+                    hrefs.get("URL") or values.get("URL", ""),
+                    post_title,
+                    timestamp,
+                ]
+                rows.append((timestamp or None, row))
+            except Exception as e:
+                logger.error("Exception caught: %s", e)
+                errors[type(e).__name__] += 1
+    except Exception as e:
+        logger.error("Exception caught: %s", e)
+        errors[type(e).__name__] += 1
+    return rows
 
+
+def _likes_numbered_html(reader: ZipArchiveReader, errors: Counter) -> Iterator[tuple[Key, str, str, str]]:
+    """One ``(timestamp, sentence, reaction, datetime)`` per like of the numbered pages.
+
+    Each page is parsed whole, one after another, and its records are yielded
+    one at a time. A page that cannot be read or parsed is counted once and ends
+    that page only; a record that cannot be read is counted and skipped.
+    """
+    for result in reader.raw_all(r"(^|/)likes_and_reactions_\d+\.html$"):
+        try:
+            tree = etree.HTML(result.data.read())
             sections = eh.xpath_nodes(tree, "//section[contains(@class, '_a6-g') and .//h2]")
-            for section in sections:
+        except Exception as e:
+            logger.error("Exception caught: %s", e)
+            errors[type(e).__name__] += 1
+            continue
+        for section in sections:
+            try:
                 h2 = section.xpath(".//h2")
                 title = h2[0].text.strip() if h2 and h2[0].text else ""
 
@@ -2762,17 +2851,20 @@ def _likes_and_reactions_html(reader: ZipArchiveReader, errors: Counter) -> pd.D
                     reaction = fname.rsplit(".", 1)[0] if "." in fname else fname
                     reaction = _reaction_word(reaction)
                 timestamp = _section_timestamp(section, errors)
+                yield (timestamp or None), title, reaction, timestamp
+            except Exception as e:
+                logger.error("Exception caught: %s", e)
+                errors[type(e).__name__] += 1
 
-                datapoints.append((title, reaction, "", "", "", "", timestamp))
 
-        if datapoints:
-            return pd.DataFrame(datapoints, columns=_LIKES_COLUMNS)  # pyright: ignore
-
-    except Exception as e:
+def _likes_and_reactions_html(reader: ZipArchiveReader, errors: Counter) -> pd.DataFrame:
+    try:
+        rows = _merge_likes(_likes_unnumbered_html(reader, errors), _likes_numbered_html(reader, errors))
+        return pd.DataFrame(rows, columns=_LIKES_COLUMNS)  # pyright: ignore
+    except Exception as e:  # last resort; each page and record is already guarded
         logger.error("Exception caught: %s", e)
         errors[type(e).__name__] += 1
-
-    return pd.DataFrame()
+        return pd.DataFrame(columns=_LIKES_COLUMNS)  # pyright: ignore
 
 
 def your_comment_active_days_to_df(reader: ZipArchiveReader, errors: Counter, validation=None) -> pd.DataFrame:
