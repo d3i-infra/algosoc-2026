@@ -372,6 +372,8 @@ def test_columns_match_the_docstring_headers():
 
 def test_name_and_url_are_redacted_columns():
     assert "Name" in facebook.TEXT_COLUMNS
+    assert "Group" in facebook.TEXT_COLUMNS
+    assert "Post title" in facebook.TEXT_COLUMNS
     assert "URL" in facebook.LINK_COLUMNS
 
 
@@ -515,3 +517,90 @@ def test_html_a_numbered_page_that_cannot_be_parsed_does_not_drop_the_other_rows
 def test_inputs_declare_the_unnumbered_page():
     config = _table_config(facebook.likes_and_reactions_to_df)
     assert "comments_and_reactions/likes_and_reactions.html" in config["inputs"]
+
+
+def _numbered_page():
+    return _page(_numbered_like_html(_SENTENCE, "like", _W1), _numbered_like_html(_OTHER_SENTENCE, "love", _W2))
+
+
+def _html_extract_with_limit(monkeypatch, limit, unnumbered=None, numbered=None):
+    """Run the HTML path with the unnumbered page's size limit set to *limit*;
+    returns (frame, errors, the names ``reader.raw`` was asked for)."""
+    monkeypatch.setattr(facebook, "_LIKES_HTML_MAX_BYTES", limit)
+    errors: Counter = Counter()
+    entries = []
+    if unnumbered is not None:
+        entries.append((_UNNUMBERED_HTML, unnumbered))
+    if numbered is not None:
+        entries.append((_NUMBERED_HTML, numbered))
+    reader = _reader(*entries, errors=errors)
+    asked: list[str] = []
+    raw = reader.raw
+
+    def recording_raw(filename):
+        asked.append(filename)
+        return raw(filename)
+
+    monkeypatch.setattr(reader, "raw", recording_raw)
+    df = facebook.likes_and_reactions_to_df(reader, errors, _HTML_VALIDATION)
+    return df, errors, asked
+
+
+def _asked_for_the_unnumbered_page(asked):
+    return any(name.endswith("likes_and_reactions.html") for name in asked)
+
+
+def test_html_unnumbered_page_over_the_limit_is_not_read(monkeypatch):
+    unnumbered = _page(_like_record_html(_FLAT, _W1))
+    df, errors, asked = _html_extract_with_limit(
+        monkeypatch, len(unnumbered.encode()) - 1, unnumbered=unnumbered, numbered=_numbered_page())
+    assert _rows(df) == [(_OTHER_SENTENCE, "Love", "", "", "", "", _H2),
+                         (_SENTENCE, "Like", "", "", "", "", _H1)]
+    assert errors == {"LikesHtmlPageTooLarge": 1}
+    assert not _asked_for_the_unnumbered_page(asked)
+
+
+def test_html_unnumbered_page_of_exactly_the_limit_is_read(monkeypatch):
+    unnumbered = _page(_like_record_html(_FLAT, _W1))
+    df, errors, _ = _html_extract_with_limit(
+        monkeypatch, len(unnumbered.encode()), unnumbered=unnumbered, numbered=_numbered_page())
+    assert not errors
+    assert _rows(df) == [(_OTHER_SENTENCE, "Love", "", "", "", "", _H2),
+                         (_SENTENCE, "Like", "Sam Sample", "", _URL1, "", _H1)]
+
+
+def test_html_export_with_only_an_unnumbered_page_over_the_limit_gives_no_rows(monkeypatch):
+    unnumbered = _page(_like_record_html(_FLAT, _W1))
+    df, errors, _ = _html_extract_with_limit(monkeypatch, len(unnumbered.encode()) - 1, unnumbered=unnumbered)
+    assert df.empty
+    assert errors == {"LikesHtmlPageTooLarge": 1}
+
+
+def test_html_missing_unnumbered_page_counts_nothing(monkeypatch):
+    df, errors, asked = _html_extract_with_limit(monkeypatch, 1, numbered=_numbered_page())
+    assert not errors
+    assert _rows(df) == [(_OTHER_SENTENCE, "Love", "", "", "", "", _H2),
+                         (_SENTENCE, "Like", "", "", "", "", _H1)]
+    assert not _asked_for_the_unnumbered_page(asked)
+
+
+def test_html_page_limit_default():
+    assert facebook._LIKES_HTML_MAX_BYTES == 8 * 1024 * 1024
+
+
+def test_json_likes_are_never_parsed_whole(monkeypatch):
+    errors: Counter = Counter()
+    reader = _reader(
+        (_UNNUMBERED, json.dumps([_unnumbered(_T1, _URL1, _name("Sam Sample"))])),
+        (_NUMBERED, json.dumps([_numbered(_T1)])),
+        errors=errors,
+    )
+
+    def whole_file_read(*args, **kwargs):
+        raise AssertionError("the likes files must be read record by record")
+
+    monkeypatch.setattr(reader, "json", whole_file_read)
+    monkeypatch.setattr(reader, "json_all", whole_file_read)
+    df = facebook.likes_and_reactions_to_df(reader, errors)
+    assert _rows(df) == [(_SENTENCE, "Like", "Sam Sample", "", _URL1, "", _D1)]
+    assert not errors

@@ -2520,6 +2520,11 @@ def _comments_html(reader: ZipArchiveReader, errors: Counter) -> pd.DataFrame:
 _LIKES_COLUMNS = ["Title", "Reaction", "Name", "Group", "URL", "Post title", "Timestamp"]
 _LIKES_JSON = "comments_and_reactions/likes_and_reactions.json"
 _LIKES_HTML = "comments_and_reactions/likes_and_reactions.html"
+#: Largest unnumbered likes page, in bytes, that is read. The page is parsed whole,
+#: and a parsed page costs about 12 to 15 times its size in memory. Meta does not
+#: split this page as it splits the numbered ones, so it grows with the account.
+#: Above the limit the page is not read: nothing of it is decompressed or parsed.
+_LIKES_HTML_MAX_BYTES = 8 * 1024 * 1024
 _LIKES_NUMBERED_JSON = r"(^|/)likes_and_reactions_\d+\.json$"
 _POST_TITLE_LABELS = ("Title", "Album title")
 
@@ -2548,6 +2553,12 @@ def likes_and_reactions_to_df(reader: ZipArchiveReader, errors: Counter, validat
     it, the unnumbered ``likes_and_reactions.json`` (or ``.html``). Both JSON
     files are read one record at a time; each HTML page is parsed whole. A like
     found in both, with the same timestamp, is one row.
+
+    The unnumbered HTML page is not split and grows with the account, so a page
+    over ``_LIKES_HTML_MAX_BYTES`` is not read and counts one error. The table
+    then holds the rows of the numbered pages, with ``Name``, ``Group``, ``URL``
+    and ``Post title`` empty; a like only that page holds is not donated, and an
+    export with only that page gives no rows.
 
     Parameters
     ----------
@@ -2782,11 +2793,23 @@ def _likes_unnumbered_html(reader: ZipArchiveReader, errors: Counter) -> list[tu
     """One ``(timestamp, row)`` per like of the unnumbered page.
 
     The page is parsed whole and let go before the rows are returned, so only
-    the rows are held. A page that cannot be read or parsed is counted once and
-    yields nothing; a record that cannot be read is counted and skipped, and
-    the rows of the others are kept. The row's ``Title`` is empty: only the
-    numbered pages hold the sentence.
+    the rows are held. Its size is taken from the zip's directory first, and a
+    page larger than ``_LIKES_HTML_MAX_BYTES`` is not read: it counts one
+    ``LikesHtmlPageTooLarge`` error and yields nothing. The table then holds
+    the rows of the numbered pages only, with ``Name``, ``Group``, ``URL`` and
+    ``Post title`` empty. A like only this page holds is not donated, and an
+    export with no numbered page gives no rows. A page that cannot be read or
+    parsed is counted once and yields nothing; a record that cannot be read is
+    counted and skipped, and the rows of the others are kept. The row's
+    ``Title`` is empty: only the numbered pages hold the sentence.
     """
+    size = reader.member_size(_LIKES_HTML)
+    if size is None:
+        return []
+    if size > _LIKES_HTML_MAX_BYTES:
+        logger.error("Unnumbered likes page is over the size limit; not read")
+        errors["LikesHtmlPageTooLarge"] += 1
+        return []
     result = reader.raw(_LIKES_HTML)
     if not result.found:
         return []
@@ -4707,7 +4730,7 @@ def _items_viewed_html(reader: ZipArchiveReader, errors: Counter) -> pd.DataFram
 
 #: Free-text columns that may carry the account holder's name, their username or an
 #: e-mail address; ``extraction()`` redacts them before the tables are shown.
-TEXT_COLUMNS = ["Title", "Comment", "Post", "Reaction", "Name", "Search term"]
+TEXT_COLUMNS = ["Title", "Comment", "Post", "Reaction", "Name", "Group", "Post title", "Search term"]
 
 #: Columns that hold a link. Only the username or the account id is redacted from
 #: these, so that a link to the account holder's own profile or post does not name

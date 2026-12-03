@@ -2,13 +2,15 @@
 
 Each extractor's ``Table config::`` block carries an ``inputs`` list: one
 plain name per ``reader.json(...)`` / ``reader.raw(...)`` /
-``reader.json_records(...)`` request and one ``"re:<pattern>"`` per
-``reader.json_all(...)`` / ``reader.raw_all(...)`` /
-``reader.json_records_all(...)`` pattern. The next validation tier accepts an
-export when any declared input is present, so a missing declaration is a false
-rejection of a participant's export. The guard is ``walk_reads``: a walker over
-the platform module's *source* (``ast``, never an import) that enumerates every
-reader request reachable from an extractor and pins the declaration to it.
+``reader.json_records(...)`` / ``reader.member_size(...)`` request (the last
+reads only the file's size from the zip's directory, but names its file as a
+read does) and one ``"re:<pattern>"`` per ``reader.json_all(...)`` /
+``reader.raw_all(...)`` / ``reader.json_records_all(...)`` pattern. The next
+validation tier accepts an export when any declared input is present, so a
+missing declaration is a false rejection of a participant's export. The guard
+is ``walk_reads``: a walker over the platform module's *source* (``ast``, never
+an import) that enumerates every reader request reachable from an extractor
+and pins the declaration to it.
 
 The walker follows every call to a module-level function, binding the call's
 arguments to the callee's parameters, and resolves a request's first argument
@@ -28,10 +30,10 @@ that reaches a request but was passed an argument the caller cannot resolve;
 a name bound more than once in one function, or a local that shadows a
 module constant; and the reader leaving the walker's sight -- aliased
 (``r = reader``), passed to anything but a module-level function's
-``reader`` parameter, or used through any attribute but the six requests and
-the ``errors`` counter. The one exception is ``LINK_FOLLOW_READS``: a request
-whose file name comes from links read out of content, named by function and
-by its exact argument expression, and counted as it is consumed.
+``reader`` parameter, or used through any attribute but the seven requests
+and the ``errors`` counter. The one exception is ``LINK_FOLLOW_READS``: a
+request whose file name comes from links read out of content, named by
+function and by its exact argument expression, and counted as it is consumed.
 """
 
 import ast
@@ -52,7 +54,7 @@ _CONFIGS_DIR = _PYTHON_PKG / "port" / "configs"
 
 PLATFORMS = ("instagram", "facebook")
 
-_SINGLE_READS = frozenset({"json", "raw", "json_records"})
+_SINGLE_READS = frozenset({"json", "raw", "json_records", "member_size"})
 _PATTERN_READS = frozenset({"json_all", "raw_all", "json_records_all"})
 _READS = _SINGLE_READS | _PATTERN_READS
 _READER = "reader"
@@ -736,3 +738,19 @@ def test_walker_counts_the_record_readers_as_reads():
     """
     walk = walk_reads(textwrap.dedent(source), "f")
     assert walk.reads == {"a.json", r"re:(^|/)b_\d+\.json$"}
+
+
+def test_walker_counts_member_size_as_a_read_of_the_named_file():
+    sized_then_read = """
+        def f(reader, errors):
+            if reader.member_size("a.html") is None:
+                return None
+            return reader.raw("a.html")
+    """
+    assert walk_reads(textwrap.dedent(sized_then_read), "f").reads == {"a.html"}
+
+    sized_only = """
+        def f(reader, errors):
+            return reader.member_size("b.html")
+    """
+    assert walk_reads(textwrap.dedent(sized_only), "f").reads == {"b.html"}

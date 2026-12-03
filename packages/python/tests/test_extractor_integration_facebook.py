@@ -206,6 +206,47 @@ EXPECT_NON_EMPTY: dict[str, set[str]] = {
     # advertisers_you've_interacted_with for this account.
     "facebook_json_self-device-2026-09": _SEPTEMBER_2026_TABLES,
     "facebook_html_self-device-2026-09": _SEPTEMBER_2026_TABLES,
+    # Same account, JSON, all time, delivered via Google Drive, October 2026.
+    # The Drive download also holds a data_logs download beside the export.
+    # The one JSON export with a single-record advertisers_you've_interacted_with;
+    # no ads file under either name (ads_information/ads_viewed or
+    # logged_information/interactions/ads).
+    "facebook_json_self-alltime-2026-10": _SEPTEMBER_2026_TABLES | {"advertisers_youve_interacted_with_to_df"},
+    # Same account and day, HTML, all time, Drive part 1 of several: its
+    # logged_information/interactions folder is empty and connections holds no
+    # follower files.
+    "facebook_html_self-alltime-part1-2026-10": {
+        "ad_preferences_to_df",
+        "other_categories_used_to_reach_you_to_df",
+        "advertisers_using_your_activity_to_df",
+        "advertisers_youve_interacted_with_to_df",
+        "comments_to_df",
+        "likes_and_reactions_to_df",
+        "your_posts_check_ins_to_df",
+        "your_comments_in_groups_to_df",
+    },
+    # Same account, all time, device downloads, December 2026, both formats on
+    # one day: the first exports with ads in ads_information/ads_viewed and
+    # without fbid. Reels usage and link history are absent although every
+    # category was requested.
+    "facebook_json_self-alltime-2026-12": _SEPTEMBER_2026_TABLES - {"facebook_reels_usage_to_df", "link_history_to_df"},
+    "facebook_html_self-alltime-2026-12": _SEPTEMBER_2026_TABLES - {"facebook_reels_usage_to_df", "link_history_to_df"},
+    # Same account and day, device downloads, both formats, a one-year window:
+    # no follow, page-like or comment files.
+    "facebook_json_self-1y-2026-12": _ADS_TABLES | _ACTIVITY_TABLES | {
+        "your_search_history_to_df",
+        "ads_interests_to_df",
+        "profile_visits_to_df",
+        "content_shown_to_you_to_df",
+        "your_activity_off_meta_to_df",
+    },
+    "facebook_html_self-1y-2026-12": _ADS_TABLES | _ACTIVITY_TABLES | {
+        "your_search_history_to_df",
+        "ads_interests_to_df",
+        "profile_visits_to_df",
+        "content_shown_to_you_to_df",
+        "your_activity_off_meta_to_df",
+    },
 }
 # Not pinned on facebook_html_self-2026-03: that Drive part carries no
 # logged_information/interactions folder, so the content-shown and profile
