@@ -386,3 +386,277 @@ class TestRawAll:
         assert results[0].found is True
         assert results[0].data.read() == b""
         assert errors["MemberTooLargeError"] == 1
+
+
+_CHUNKY_ELEMENT = {"k": "v" * 50, "nested": {"list": [1, 2, {"x": "]}[{\\\""}]}}
+
+
+def _chunky_payload(count: int = 20) -> bytes:
+    return json.dumps([{**_CHUNKY_ELEMENT, "n": i} for i in range(count)]).encode()
+
+
+class _CountingStream(io.BytesIO):
+    """A BytesIO that records the size argument of every read call."""
+
+    def __init__(self, data: bytes):
+        super().__init__(data)
+        self.read_sizes: list[int] = []
+
+    def read(self, size: int | None = -1) -> bytes:
+        self.read_sizes.append(-1 if size is None else size)
+        return super().read(size)
+
+
+class TestIterJsonArray:
+    def test_iter_json_array_yields_elements_in_order(self):
+        from port.helpers.extraction_helpers import iter_json_array
+
+        stream = io.BytesIO(b'[{"a": 1}, {"a": 2}, 3, "x", [4]]')
+        assert list(iter_json_array(stream)) == [{"a": 1}, {"a": 2}, 3, "x", [4]]
+
+    @pytest.mark.parametrize("chunk_size", (1, 2, 7, 64))
+    def test_iter_json_array_across_chunk_boundaries(self, chunk_size):
+        from port.helpers.extraction_helpers import iter_json_array
+
+        payload = _chunky_payload()
+        assert list(iter_json_array(io.BytesIO(payload), chunk_size)) == json.loads(payload)
+
+    @pytest.mark.parametrize("chunk_size", (1, 2, 3))
+    def test_iter_json_array_numbers_split_across_chunks(self, chunk_size):
+        from port.helpers.extraction_helpers import iter_json_array
+
+        stream = io.BytesIO(b"[1, 23, 456, true, 7.5, null]")
+        assert list(iter_json_array(stream, chunk_size)) == [1, 23, 456, True, 7.5, None]
+
+    @pytest.mark.parametrize("payload", (b"[1 2]", b"[1, ]", b"[1,"))
+    def test_iter_json_array_missing_separator_or_trailing_comma_raises(self, payload):
+        from port.helpers.extraction_helpers import iter_json_array
+
+        seen = []
+        with pytest.raises(json.JSONDecodeError):
+            for item in iter_json_array(io.BytesIO(payload)):
+                seen.append(item)
+        assert seen == [1]
+
+    def test_iter_json_array_one_large_element_is_read_in_growing_steps(self):
+        from port.helpers.extraction_helpers import iter_json_array
+
+        payload = json.dumps({"blob": "x" * (2 * 1024 * 1024)}).encode()
+        stream = _CountingStream(payload)
+        records = list(iter_json_array(stream, chunk_size=1024))
+        assert len(records) == 1
+        assert len(records[0]["blob"]) == 2 * 1024 * 1024
+        assert len(stream.read_sizes) < 40
+        assert -1 not in stream.read_sizes
+
+    def test_iter_json_array_keeps_multibyte_characters_whole(self):
+        from port.helpers.extraction_helpers import iter_json_array
+
+        stream = io.BytesIO('[{"name": "Café ☆ 日本"}]'.encode())
+        assert list(iter_json_array(stream, chunk_size=1)) == [{"name": "Café ☆ 日本"}]
+
+    def test_iter_json_array_skips_a_byte_order_mark_and_whitespace(self):
+        from port.helpers.extraction_helpers import iter_json_array
+
+        stream = io.BytesIO(b'\xef\xbb\xbf \n[ {"a": 1} ,\n {"a": 2} ]\n')
+        assert list(iter_json_array(stream)) == [{"a": 1}, {"a": 2}]
+
+    @pytest.mark.parametrize("payload", (b"[]", b"", b"  \n"))
+    def test_iter_json_array_of_an_empty_array_or_stream_yields_nothing(self, payload):
+        from port.helpers.extraction_helpers import iter_json_array
+
+        assert list(iter_json_array(io.BytesIO(payload))) == []
+
+    def test_iter_json_array_top_level_object_is_one_record(self):
+        from port.helpers.extraction_helpers import iter_json_array
+
+        assert list(iter_json_array(io.BytesIO(b'{"label_values": []}'))) == [{"label_values": []}]
+
+    def test_iter_json_array_truncated_input_raises_after_the_complete_elements(self):
+        from port.helpers.extraction_helpers import iter_json_array
+
+        collected = []
+        with pytest.raises(ValueError):
+            for item in iter_json_array(io.BytesIO(b'[{"a": 1}, {"a": 2')):
+                collected.append(item)
+        assert collected == [{"a": 1}]
+
+    def test_iter_json_array_reads_no_further_than_it_must(self):
+        from port.helpers.extraction_helpers import iter_json_array
+
+        payload = _chunky_payload(200)
+        stream = io.BytesIO(payload)
+        iterator = iter_json_array(stream, chunk_size=64)
+        next(iterator)
+        assert stream.tell() < len(payload) // 2
+
+    @staticmethod
+    def _tail() -> str:
+        return ", ".join(json.dumps({"n": i, "k": "v" * 50}) for i in range(20000))
+
+    def test_iter_json_array_malformed_element_is_reported_within_the_limit(self):
+        from port.helpers.extraction_helpers import iter_json_array
+
+        payload = ('[{"a": 1}, {"a": 2 x}, ' + self._tail() + "]").encode()
+        stream = _CountingStream(payload)
+        collected = []
+        with pytest.raises(json.JSONDecodeError):
+            for item in iter_json_array(stream, chunk_size=64, max_element_chars=4096):
+                collected.append(item)
+        assert collected == [{"a": 1}]
+        assert stream.tell() < 2 * 4096
+        assert max(stream.read_sizes) <= 4096
+        assert -1 not in stream.read_sizes
+
+    def test_iter_json_array_number_followed_by_junk_is_reported_within_the_limit(self):
+        from port.helpers.extraction_helpers import iter_json_array
+
+        payload = ("[1, 2x, " + self._tail() + "]").encode()
+        stream = _CountingStream(payload)
+        collected = []
+        with pytest.raises(json.JSONDecodeError):
+            for item in iter_json_array(stream, chunk_size=64, max_element_chars=4096):
+                collected.append(item)
+        assert collected == [1]
+        assert stream.tell() < 2 * 4096
+
+    def test_iter_json_array_element_over_the_limit_is_refused(self):
+        from port.helpers.extraction_helpers import iter_json_array
+
+        payload = json.dumps([{"a": 1}, {"big": "x" * 10000}, {"a": 3}]).encode()
+        stream = _CountingStream(payload)
+        collected = []
+        with pytest.raises(json.JSONDecodeError):
+            for item in iter_json_array(stream, chunk_size=64, max_element_chars=4096):
+                collected.append(item)
+        assert collected == [{"a": 1}]
+        assert stream.tell() < 2 * 4096
+
+    @pytest.mark.parametrize("chunk_size", (1, 64, 5000))
+    def test_iter_json_array_element_under_the_limit_is_read(self, chunk_size):
+        from port.helpers.extraction_helpers import iter_json_array
+
+        payload = json.dumps([{"a": 1}, {"big": "x" * 3000}, {"a": 3}]).encode()
+        stream = io.BytesIO(payload)
+        assert list(iter_json_array(stream, chunk_size, max_element_chars=4096)) == json.loads(payload)
+
+    def test_iter_json_array_top_level_object_over_the_limit_is_refused(self):
+        from port.helpers.extraction_helpers import iter_json_array
+
+        payload = json.dumps({"big": "x" * 10000}).encode()
+        stream = _CountingStream(payload)
+        collected = []
+        with pytest.raises(json.JSONDecodeError):
+            for item in iter_json_array(stream, chunk_size=64, max_element_chars=4096):
+                collected.append(item)
+        assert collected == []
+        assert stream.tell() < 2 * 4096
+
+    def test_iter_json_array_default_limit(self):
+        import port.helpers.extraction_helpers as eh
+
+        assert eh.MAX_JSON_ELEMENT_CHARS == 4 * 1024 * 1024
+
+    @pytest.mark.parametrize("chunk_size", (1, 2, 64))
+    def test_iter_json_array_trailing_data_after_the_array_raises(self, chunk_size):
+        from port.helpers.extraction_helpers import iter_json_array
+
+        collected = []
+        with pytest.raises(json.JSONDecodeError):
+            for item in iter_json_array(io.BytesIO(b'[{"a": 1}, {"a": 2}] x'), chunk_size):
+                collected.append(item)
+        assert collected == [{"a": 1}, {"a": 2}]
+
+    def test_iter_json_array_trailing_data_after_an_empty_array_raises(self):
+        from port.helpers.extraction_helpers import iter_json_array
+
+        collected = []
+        with pytest.raises(json.JSONDecodeError):
+            for item in iter_json_array(io.BytesIO(b"[]garbage")):
+                collected.append(item)
+        assert collected == []
+
+    @pytest.mark.parametrize("chunk_size", (1, 64))
+    def test_iter_json_array_second_top_level_value_raises(self, chunk_size):
+        from port.helpers.extraction_helpers import iter_json_array
+
+        collected = []
+        with pytest.raises(json.JSONDecodeError):
+            for item in iter_json_array(io.BytesIO(b'{"a": 1}{"a": 2}'), chunk_size):
+                collected.append(item)
+        assert collected == [{"a": 1}]
+
+    @pytest.mark.parametrize("chunk_size", (1, 64))
+    @pytest.mark.parametrize(
+        "payload, expected",
+        (
+            (b'[{"a": 1}]\n\n  \t\r\n', [{"a": 1}]),
+            (b'{"a": 1}\n', [{"a": 1}]),
+            (b"[] \n", []),
+        ),
+    )
+    def test_iter_json_array_trailing_whitespace_is_not_an_error(self, payload, expected, chunk_size):
+        from port.helpers.extraction_helpers import iter_json_array
+
+        assert list(iter_json_array(io.BytesIO(payload), chunk_size)) == expected
+
+    def test_iter_json_array_long_trailing_whitespace_is_read_in_bounded_steps(self):
+        from port.helpers.extraction_helpers import iter_json_array
+
+        payload = b'[{"a": 1}]' + b" \n" * 100000
+        stream = _CountingStream(payload)
+        assert list(iter_json_array(stream, chunk_size=64)) == [{"a": 1}]
+        assert max(stream.read_sizes) <= 64
+        assert -1 not in stream.read_sizes
+        assert stream.tell() == len(payload)
+
+
+class TestJsonRecords:
+    def test_json_records_member_with_trailing_data_keeps_its_records_and_counts_once(self):
+        reader = _make_reader([("a.json", b'[{"a": 1}, {"a": 2}]garbage')])
+        assert list(reader.json_records("a.json")) == [{"a": 1}, {"a": 2}]
+        assert reader.errors == Counter({"JSONDecodeError": 1})
+
+    def test_json_records_member_with_a_malformed_record_keeps_earlier_records_and_counts_once(self):
+        reader = _make_reader([("a.json", b'[{"a": 1}, {"a": 2 x}, {"a": 3}]')])
+        assert list(reader.json_records("a.json")) == [{"a": 1}]
+        assert reader.errors == Counter({"JSONDecodeError": 1})
+
+    def test_json_records_missing_member_yields_nothing_and_counts_nothing(self):
+        errors = Counter()
+        archive = _build_archive(("a.json", b"[1]"))
+        reader = ZipArchiveReader(archive, ["a.json"], errors)
+        assert list(reader.json_records("missing.json")) == []
+        assert errors == Counter()
+
+    def test_json_records_resolves_a_suffix_and_the_apostrophe_spelling(self):
+        reader = _make_reader([("x/who_you_ve_followed.json", b'[{"a": 1}]')])
+        assert list(reader.json_records("who_you've_followed.json")) == [{"a": 1}]
+
+    def test_json_records_broken_member_counts_once_and_keeps_earlier_records(self):
+        reader = _make_reader([("a.json", b'[{"a": 1}, {')])
+        assert list(reader.json_records("a.json")) == [{"a": 1}]
+        assert reader.errors == Counter({"JSONDecodeError": 1})
+
+    def test_json_records_all_reads_members_in_path_order(self):
+        reader = _make_reader([
+            ("p/likes_2.json", b'[{"n": 2}]'),
+            ("p/likes_1.json", b'[{"n": 1}]'),
+        ])
+        assert list(reader.json_records_all(r"(^|/)likes_\d+\.json$")) == [{"n": 1}, {"n": 2}]
+
+    def test_json_records_all_goes_on_after_a_broken_member(self):
+        reader = _make_reader([
+            ("p/likes_1.json", b'[{"n": 1}, {"n"'),
+            ("p/likes_2.json", b'[{"n": 2}]'),
+        ])
+        records = list(reader.json_records_all(r"(^|/)likes_\d+\.json$"))
+        assert records == [{"n": 1}, {"n": 2}]
+        assert reader.errors == Counter({"JSONDecodeError": 1})
+
+    def test_json_records_over_an_archive_set(self):
+        part1 = _named_part("a-1.zip", [("x/other.json", b"[]")])
+        part2 = _named_part("a-2.zip", [("x/likes_1.json", b'[{"n": 1}]')])
+        archive = ArchiveSet([part1, part2])
+        reader = ZipArchiveReader(archive, archive.members, Counter())
+        assert list(reader.json_records("likes_1.json")) == [{"n": 1}]

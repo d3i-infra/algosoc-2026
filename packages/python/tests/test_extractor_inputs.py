@@ -1,13 +1,16 @@
 """Every active Meta extractor declares the export files it reads.
 
 Each extractor's ``Table config::`` block carries an ``inputs`` list: one
-plain name per ``reader.json(...)`` / ``reader.raw(...)`` request and one
-``"re:<pattern>"`` per ``reader.json_all(...)`` / ``reader.raw_all(...)``
-pattern. The next validation tier accepts an export when any declared input
-is present, so a missing declaration is a false rejection of a participant's
-export. The guard is ``walk_reads``: a walker over the platform module's
-*source* (``ast``, never an import) that enumerates every reader request
-reachable from an extractor and pins the declaration to it.
+plain name per ``reader.json(...)`` / ``reader.raw(...)`` /
+``reader.json_records(...)`` / ``reader.member_size(...)`` request (the last
+reads only the file's size from the zip's directory, but names its file as a
+read does) and one ``"re:<pattern>"`` per ``reader.json_all(...)`` /
+``reader.raw_all(...)`` / ``reader.json_records_all(...)`` pattern. The next
+validation tier accepts an export when any declared input is present, so a
+missing declaration is a false rejection of a participant's export. The guard
+is ``walk_reads``: a walker over the platform module's *source* (``ast``, never
+an import) that enumerates every reader request reachable from an extractor
+and pins the declaration to it.
 
 The walker follows every call to a module-level function, binding the call's
 arguments to the callee's parameters, and resolves a request's first argument
@@ -27,10 +30,10 @@ that reaches a request but was passed an argument the caller cannot resolve;
 a name bound more than once in one function, or a local that shadows a
 module constant; and the reader leaving the walker's sight -- aliased
 (``r = reader``), passed to anything but a module-level function's
-``reader`` parameter, or used through any attribute but the four requests and
-the ``errors`` counter. The one exception is ``LINK_FOLLOW_READS``: a request
-whose file name comes from links read out of content, named by function and
-by its exact argument expression, and counted as it is consumed.
+``reader`` parameter, or used through any attribute but the seven requests
+and the ``errors`` counter. The one exception is ``LINK_FOLLOW_READS``: a
+request whose file name comes from links read out of content, named by
+function and by its exact argument expression, and counted as it is consumed.
 """
 
 import ast
@@ -51,8 +54,8 @@ _CONFIGS_DIR = _PYTHON_PKG / "port" / "configs"
 
 PLATFORMS = ("instagram", "facebook")
 
-_SINGLE_READS = frozenset({"json", "raw"})
-_PATTERN_READS = frozenset({"json_all", "raw_all"})
+_SINGLE_READS = frozenset({"json", "raw", "json_records", "member_size"})
+_PATTERN_READS = frozenset({"json_all", "raw_all", "json_records_all"})
 _READS = _SINGLE_READS | _PATTERN_READS
 _READER = "reader"
 #: The reader's one attribute that is not a request: the shared error counter.
@@ -526,6 +529,8 @@ _COMPUTED_SHAPES: list[tuple[str, str, str]] = [
     ("instagram", "_subscription_for_no_ads_json", "subscription_for_no_ads.json"),
     ("facebook", "content_shown_to_you_to_df", "logged_information/interactions/ads.json"),
     ("facebook", "content_shown_to_you_to_df", "logged_information/interactions/ads.html"),
+    ("facebook", "content_shown_to_you_to_df", "ads_information/ads_viewed.json"),
+    ("facebook", "content_shown_to_you_to_df", "ads_information/ads_viewed.html"),
     ("facebook", "profile_visits_to_df", "logged_information/interactions/profile_visits.json"),
     ("facebook", "profile_visits_to_df", "logged_information/interactions/recently_visited.html"),
     ("facebook", "your_activity_off_meta_to_df", "apps_and_websites_off_of_facebook/your_activity_off_meta_technologies.html"),
@@ -721,3 +726,31 @@ def test_unrelated_attribute_calls_are_not_reads():
             return result.data.json("not a read")
     """
     assert _walk(source) == {"seen.json"}
+
+
+def test_walker_counts_the_record_readers_as_reads():
+    source = """
+        def f(reader, errors):
+            for record in reader.json_records("a.json"):
+                pass
+            for record in reader.json_records_all(r"(^|/)b_\\d+\\.json$"):
+                pass
+    """
+    walk = walk_reads(textwrap.dedent(source), "f")
+    assert walk.reads == {"a.json", r"re:(^|/)b_\d+\.json$"}
+
+
+def test_walker_counts_member_size_as_a_read_of_the_named_file():
+    sized_then_read = """
+        def f(reader, errors):
+            if reader.member_size("a.html") is None:
+                return None
+            return reader.raw("a.html")
+    """
+    assert walk_reads(textwrap.dedent(sized_then_read), "f").reads == {"a.html"}
+
+    sized_only = """
+        def f(reader, errors):
+            return reader.member_size("b.html")
+    """
+    assert walk_reads(textwrap.dedent(sized_only), "f").reads == {"b.html"}

@@ -344,6 +344,14 @@ class TestRedactionOfTextColumns:
         frame = _redacted(JANE, **{"Search term": ["Jane Example", "bicycles"]})
         assert list(frame["Search term"]) == ["[user]", "bicycles"]
 
+    def test_the_group_is_a_text_column(self):
+        frame = _redacted(JANE, Group=["Jane Example's reading group", "Bicycles", "Jane Example-Smith fans"])
+        assert list(frame["Group"]) == ["[user]'s reading group", "Bicycles", "Jane Example-Smith fans"]
+
+    def test_the_post_title_is_a_text_column(self):
+        frame = _redacted(JANE, **{"Post title": ["Jane Example and Sam are celebrating 9 years", "A headline"]})
+        assert list(frame["Post title"]) == ["[user] and Sam are celebrating 9 years", "A headline"]
+
     def test_missing_cells_stay_missing(self):
         frame = _redacted(JANE, Title=["Jane Example", None])
         assert frame["Title"][0] == "[user]" and pd.isna(frame["Title"][1])

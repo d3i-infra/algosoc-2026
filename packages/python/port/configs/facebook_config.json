@@ -152,6 +152,10 @@
           "en": "Link",
           "nl": "Link"
         },
+        "Ad library link": {
+          "en": "Ad library link",
+          "nl": "Link naar ad library"
+        },
         "Date": {
           "en": "Date",
           "nl": "Datum en tijd"
@@ -159,22 +163,25 @@
       },
       "inputs": [
         "logged_information/interactions/ads.json",
+        "ads_information/ads_viewed.json",
         "logged_information/interactions/content_that_has_been_shown_to_you_in_your_feed.json",
         "logged_information/interactions/recently_viewed.json",
         "logged_information/interactions/shows_you_have_watched.json",
         "logged_information/interactions/ads.html",
+        "ads_information/ads_viewed.html",
         "logged_information/interactions/content_that_has_been_shown_to_you_in_your_feed.html",
         "logged_information/interactions/recently_viewed.html",
         "logged_information/interactions/shows_you_have_watched.html"
       ],
       "extractor": "content_shown_to_you_to_df",
       "documentation": {
-        "summary": "Each row is an item Facebook showed the participant or the participant watched in roughly the last 90 days: posts shown in the feed, videos watched, ads shown, Marketplace items viewed, web pages opened off Facebook. Read from the grouped recently_viewed file (exports up to June 2026) and, from September 2026, from the split content_that_has_been_shown_to_you_in_your_feed (Posts / Videos / Links lists), ads and shows_you_have_watched files; every file present contributes rows. Marketplace activity counters that carry only a date are not rows.",
-        "source_file": "logged_information/interactions/recently_viewed.json (grouped, up to June 2026); content_that_has_been_shown_to_you_in_your_feed.json + ads.json + shows_you_have_watched.json (split, from September 2026); .html twins",
+        "summary": "Each row is an item Facebook showed the participant or the participant watched in roughly the last 90 days: posts shown in the feed, videos watched, ads shown, Marketplace items viewed, web pages opened off Facebook. Read from the grouped recently_viewed file (exports up to June 2026) and, from September 2026, from the split content_that_has_been_shown_to_you_in_your_feed (Posts / Videos / Links lists), ads and shows_you_have_watched files (ads from December 2026 are in ads_information/ads_viewed); every file present contributes rows. Marketplace activity counters that carry only a date are not rows.",
+        "source_file": "logged_information/interactions/recently_viewed.json (grouped, up to June 2026); content_that_has_been_shown_to_you_in_your_feed.json + ads.json + shows_you_have_watched.json (split, from September 2026); ads_information/ads_viewed.json (ads, from December 2026); .html twins",
         "columns": {
           "Category": "The export's section or list name for the item (e.g. Posts that have been shown to you in your Feed, Posts, Videos, Ads, Videos you have watched, Marketplace Items).",
           "Name": "Name or title of the item as the export gives it.",
           "Link": "URL of the item (the share URL for web pages opened off Facebook).",
+          "Ad library link": "Address of the ad in Meta's public Ad Library, where the export gives one; empty for posts and videos.",
           "Date": "ISO 8601 timestamp of when the item was shown or watched."
         }
       }
@@ -445,6 +452,10 @@
           "en": "URL",
           "nl": "URL"
         },
+        "Ad library URL": {
+          "en": "Ad library URL",
+          "nl": "URL in ad library"
+        },
         "Timestamp": {
           "en": "Date",
           "nl": "Datum en tijd"
@@ -456,12 +467,13 @@
       ],
       "extractor": "advertisers_youve_interacted_with_to_df",
       "documentation": {
-        "summary": "Each row represents an ad the participant clicked or engaged with on Facebook, including the action taken, ad title, URL, and timestamp.",
+        "summary": "Each row represents an ad the participant clicked or engaged with on Facebook, including the action taken, ad title, URL, ad library URL, and timestamp.",
         "source_file": "ads_information/advertisers_you've_interacted_with.json / advertisers_you've_interacted_with.html",
         "columns": {
           "Action": "Type of interaction with the ad (e.g. Click).",
           "Title": "Title of the ad interacted with.",
           "URL": "URL of the ad or post interacted with.",
+          "Ad library URL": "Link to the ad in the Meta Ad Library, when the export gives one; empty otherwise.",
           "Timestamp": "ISO 8601 timestamp of when the interaction occurred."
         }
       }
@@ -563,22 +575,44 @@
           "en": "Reaction",
           "nl": "Reactie"
         },
+        "Name": {
+          "en": "Name",
+          "nl": "Naam"
+        },
+        "Group": {
+          "en": "Group",
+          "nl": "Groep"
+        },
+        "URL": {
+          "en": "URL",
+          "nl": "URL"
+        },
+        "Post title": {
+          "en": "Post title",
+          "nl": "Titel van post"
+        },
         "Timestamp": {
           "en": "Date",
           "nl": "Datum en tijd"
         }
       },
       "inputs": [
+        "comments_and_reactions/likes_and_reactions.json",
+        "comments_and_reactions/likes_and_reactions.html",
         "re:(^|/)likes_and_reactions_\\d+\\.json$",
         "re:(^|/)likes_and_reactions_\\d+\\.html$"
       ],
       "extractor": "likes_and_reactions_to_df",
       "documentation": {
-        "summary": "Each row represents a post the participant liked or reacted to on Facebook, including the post title, reaction type, and timestamp.",
-        "source_file": "likes_and_reactions_1.json (and numbered variants) / likes_and_reactions_*.html",
+        "summary": "Each row represents a post the participant liked or reacted to on Facebook: the sentence describing the like, the reaction, who or what was liked and the time. A like found in both the numbered and the unnumbered JSON file is one row.",
+        "source_file": "likes_and_reactions_1.json (and numbered variants) + likes_and_reactions.json (unnumbered, where present) / likes_and_reactions_*.html + likes_and_reactions.html (unnumbered, where present)",
         "columns": {
-          "Title": "Title of the post that was liked or reacted to.",
-          "Reaction": "Type of reaction (e.g. Like, Love, Haha).",
+          "Title": "Sentence describing the like, from the numbered files; empty for a like only the unnumbered file holds.",
+          "Reaction": "Type of reaction (Like, Love, Haha, Wow, Sad, Angry, Care).",
+          "Name": "Name of the owner or author of what was liked; empty when the export gives none.",
+          "Group": "Name of the group the post was made in; empty for a post outside a group.",
+          "URL": "Address of the post that was liked.",
+          "Post title": "Title of the post, or else of its album, where the export gives one.",
           "Timestamp": "ISO 8601 timestamp of when the reaction was made."
         }
       }
@@ -737,7 +771,7 @@
       "extractor": "who_youve_followed_to_df",
       "documentation": {
         "summary": "Each row represents a Facebook profile or page that the participant follows, including the name and the time they started following.",
-        "source_file": "who_you_ve_followed.json / who_you've_followed.html",
+        "source_file": "who_you've_followed.json / who_you've_followed.html",
         "columns": {
           "Name": "Name of the followed profile or page.",
           "Timestamp": "ISO 8601 timestamp of when the participant started following."
@@ -809,7 +843,7 @@
       "extractor": "pages_youve_liked_to_df",
       "documentation": {
         "summary": "Each row represents a Facebook Page the participant has liked, including the page name, URL, and timestamp.",
-        "source_file": "pages_you_ve_liked.json / pages_you've_liked.html",
+        "source_file": "pages_you've_liked.json / pages_you've_liked.html",
         "columns": {
           "Name": "Name of the liked Facebook Page.",
           "URL": "URL of the liked Facebook Page.",

@@ -1,6 +1,7 @@
 """
 This module contains helper functions that can be used during the data extraction process
 """ 
+import codecs
 import math
 import re
 import logging
@@ -740,6 +741,139 @@ def _read_json(json_input: Any, json_reader: Callable[[Any, str], Any], errors: 
     return out
 
 
+# The most text iter_json_array buffers for one element that is not yet complete.
+# Safe because a record of an export file is hundreds of bytes to a few kilobytes.
+MAX_JSON_ELEMENT_CHARS = 4 * 1024 * 1024
+
+
+def iter_json_array(
+    stream: IO[bytes],
+    chunk_size: int = 65536,
+    max_element_chars: int = MAX_JSON_ELEMENT_CHARS,
+) -> Iterator[Any]:
+    """
+    Yields the elements of a top-level JSON array one at a time, in order, so a
+    large file is never held whole: memory is bounded by the unread remainder
+    of the chunks read so far plus one decoded element.
+
+    Args:
+        stream (IO[bytes]): A binary stream of UTF-8 text, with or without a byte-order mark.
+        chunk_size (int): Bytes per read. The read size doubles while a single
+                          element is still incomplete, then returns to this value.
+        max_element_chars (int): The most text buffered for one element that is not
+                                 yet complete. The buffered text of an unfinished
+                                 element never exceeds this plus chunk_size.
+
+    Yields:
+        Any: Each element of the array. A top-level value that is not an array
+             (an object) is yielded as the single record it is. An empty or
+             whitespace-only stream yields nothing.
+
+    Raises:
+        json.JSONDecodeError: On malformed or truncated input, after every complete
+                              element before the fault has been yielded. This covers
+                              a missing "," or "]" between elements and a stream
+                              that ends after a ",", and any non-whitespace text
+                              after the top-level value (the error surfaces on the
+                              request for the element after the last one). Also
+                              raised, without reading
+                              further, when one element is still incomplete after
+                              max_element_chars of its text have been buffered.
+
+    Note:
+        A decode that succeeds exactly at the end of the buffered text is not yet
+        an element while the stream has more data, and neither is a number that
+        is not followed by a delimiter, because a number has no closing character
+        ("7" may be the start of "7.5"). A malformed element cannot be told from
+        an incomplete one, so the reader reads on until the element is complete,
+        the stream ends, or max_element_chars is reached.
+    """
+    decoder = json.JSONDecoder()
+    text_decoder = codecs.getincrementaldecoder("utf-8-sig")()
+    buffer = ""
+    pos = 0
+    exhausted = False
+    read_size = chunk_size
+
+    def feed() -> None:
+        nonlocal buffer, pos, exhausted
+        data = stream.read(read_size)
+        if data:
+            text = text_decoder.decode(data)
+        else:
+            exhausted = True
+            text = text_decoder.decode(b"", final=True)
+        buffer = buffer[pos:] + text
+        pos = 0
+
+    def peek() -> str:
+        """The next non-whitespace character, or "" at the end of the stream."""
+        nonlocal pos
+        while True:
+            while pos < len(buffer) and buffer[pos] in " \t\n\r":
+                pos += 1
+            if pos < len(buffer):
+                return buffer[pos]
+            if exhausted:
+                return ""
+            feed()
+
+    def element() -> Any:
+        """Decodes the element at pos, reading more until it is complete."""
+        nonlocal pos, read_size
+        read_size = chunk_size
+        while True:
+            try:
+                value, end = decoder.raw_decode(buffer, pos)
+            except json.JSONDecodeError:
+                if exhausted:
+                    raise
+            else:
+                # A number may continue past what has been read ("7" before
+                # ".5", "1" before "e5"), so only a delimiter after it ends it.
+                is_number = isinstance(value, (int, float)) and not isinstance(value, bool)
+                if exhausted or (end < len(buffer) and (not is_number or buffer[end] in " \t\n\r,]}")):
+                    pos = end
+                    read_size = chunk_size
+                    return value
+            buffered = len(buffer) - pos
+            if buffered >= max_element_chars:
+                raise json.JSONDecodeError("Element exceeds the size limit or is malformed", "", 0)
+            read_size = max(chunk_size, min(read_size, max_element_chars - buffered))
+            feed()
+            read_size *= 2
+
+    def end_of_input() -> None:
+        """Raises unless only whitespace follows the top-level value."""
+        if peek() != "":
+            raise json.JSONDecodeError("Extra data", "", 0)
+
+    first = peek()
+    if first == "":
+        return
+    if first != "[":
+        yield element()
+        end_of_input()
+        return
+
+    pos += 1
+    if peek() == "]":
+        pos += 1
+        end_of_input()
+        return
+    while True:
+        if peek() in ("", "]"):
+            raise json.JSONDecodeError("Expecting value", buffer, pos)
+        yield element()
+        separator = peek()
+        pos += 1
+        if separator == "]":
+            end_of_input()
+            return
+        if separator != ",":
+            raise json.JSONDecodeError("Expecting ',' delimiter", buffer, pos - 1)
+
+
 def read_json_from_bytes(json_bytes: io.BytesIO, errors: Counter | None = None) -> dict[Any, Any] | list[Any]:
     """
     Reads JSON data from a BytesIO buffer.
@@ -1051,6 +1185,44 @@ class ZipArchiveReader:
             data = _read_json(raw, _json_reader_bytes, errors=self.errors)
             results.append(JsonExtractionResult(found=True, data=data, member_path=member))
         return results
+
+    def _member_records(self, member_path: str) -> Iterator[Any]:
+        """Yield the records of one member, by exact path, one at a time.
+
+        An exception while opening, reading or decoding is counted once under
+        its type name, logged by type name only (never its message, which can
+        carry export content), and ends the iteration; records already
+        yielded stay yielded.
+        """
+        try:
+            with self._source.open_member(member_path) as stream:
+                yield from iter_json_array(stream)
+        except Exception as e:
+            logger.error("Error reading JSON records: %s", type(e).__name__)
+            self.errors[type(e).__name__] += 1
+
+    def json_records(self, filename: str) -> Iterator[Any]:
+        """Yield the records of a JSON member one at a time, never the whole file.
+
+        The name resolves exactly as in json(). A member not in the archive
+        yields nothing and counts nothing. A member that is found but broken
+        counts one error and ends the iteration.
+        """
+        member = self.resolve_member(filename)
+        if member is None:
+            return
+        yield from self._member_records(member)
+
+    def json_records_all(self, pattern: str) -> Iterator[Any]:
+        """Yield the records of every JSON member matching a regex pattern.
+
+        Members are read one at a time in the path order json_all() uses,
+        each by its exact path. A broken member counts one error and the
+        members after it are still read.
+        """
+        matches = sorted(m for m in self.archive_members if re.search(pattern, m))
+        for member in matches:
+            yield from self._member_records(member)
 
     def csv(self, filename: str) -> CsvExtractionResult:
         """Extract and parse a CSV file.

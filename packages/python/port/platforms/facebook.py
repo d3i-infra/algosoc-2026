@@ -51,7 +51,7 @@ import logging
 import re
 from collections import Counter
 from datetime import datetime
-from typing import Callable
+from typing import Callable, Iterable, Iterator
 from urllib.parse import parse_qs, urlparse
 
 from lxml import etree
@@ -163,18 +163,24 @@ def _records(data) -> list:
     return []
 
 
-def _leaf_fields(node) -> tuple[dict[str, str], dict[str, str]]:
+def _leaf_fields(node, own_rows_only: bool = False) -> tuple[dict[str, str], dict[str, str]]:
     """Label → text and label → href of the label/value rows under *node*,
     the first occurrence of a label winning.
 
     A row is a ``_a6_q`` label cell beside a ``_a6_r`` value cell, or — for a
     link — a colspan label cell that holds the anchor itself (the anchor's
     text is the value, its ``href`` the link). A colspan cell that holds
-    neither (a list of nested records) is not a field.
+    neither (a list of nested records) is not a field. With *own_rows_only*
+    the rows inside a headed section (an Owner, Author or Group block nested
+    in the record) are skipped, so a block's own ``Name`` and ``URL`` rows are
+    never taken for the record's.
     """
     values: dict[str, str] = {}
     hrefs: dict[str, str] = {}
-    for row in eh.xpath_nodes(node, ".//tr[td[contains(@class, '_a6_q')]]"):
+    rows_xpath = ".//tr[td[contains(@class, '_a6_q')]]"
+    if own_rows_only:
+        rows_xpath = ".//tr[td[contains(@class, '_a6_q')] and not(ancestor::section[h2])]"
+    for row in eh.xpath_nodes(node, rows_xpath):
         label_td = eh.xpath_nodes(row, "td[contains(@class, '_a6_q')]")[0]
         label = label_td.text.strip() if label_td.text else ""
         if not label or label in values:
@@ -276,7 +282,7 @@ def who_youve_followed_to_df(reader: ZipArchiveReader, errors: Counter, validati
 
         {
           "summary": "Each row represents a Facebook profile or page that the participant follows, including the name and the time they started following.",
-          "source_file": "who_you_ve_followed.json / who_you've_followed.html",
+          "source_file": "who_you've_followed.json / who_you've_followed.html",
           "columns": {
             "Name": "Name of the followed profile or page.",
             "Timestamp": "ISO 8601 timestamp of when the participant started following."
@@ -982,7 +988,10 @@ def _ads_interests_html(reader: ZipArchiveReader, errors: Counter) -> pd.DataFra
     return pd.DataFrame()
 
 
-_CONTENT_SHOWN_COLUMNS = ["Category", "Name", "Link", "Date"]
+_CONTENT_SHOWN_COLUMNS = ["Category", "Name", "Link", "Ad library link", "Date"]
+
+#: The label of the entry that holds an ad's address in Meta's public Ad Library.
+_AD_LIBRARY_LABEL = "Ad library public URL"
 
 #: Categories of the split files that carry no list label of their own; worded
 #: as the grouped layout named the matching sections.
@@ -995,6 +1004,8 @@ _CONTENT_SHOWN_FEED_JSON = "logged_information/interactions/content_that_has_bee
 _CONTENT_SHOWN_FEED_HTML = "logged_information/interactions/content_that_has_been_shown_to_you_in_your_feed.html"
 _ADS_JSON = "logged_information/interactions/ads.json"
 _ADS_HTML = "logged_information/interactions/ads.html"
+_ADS_VIEWED_JSON = "ads_information/ads_viewed.json"
+_ADS_VIEWED_HTML = "ads_information/ads_viewed.html"
 _SHOWS_WATCHED_JSON = "logged_information/interactions/shows_you_have_watched.json"
 _SHOWS_WATCHED_HTML = "logged_information/interactions/shows_you_have_watched.html"
 
@@ -1022,6 +1033,8 @@ def content_shown_to_you_to_df(reader: ZipArchiveReader, errors: Counter, valida
     rows concatenated. ``shows_that_you_have_not_finished_watching`` and
     ``time_spent_watching_facebook_shows`` are candidates for this table
     awaiting the researcher decision; ``items_viewed`` stays its own table.
+    From December 2026 the ads are read from ``ads_information/ads_viewed``
+    instead; both locations are read when present.
 
     Parameters
     ----------
@@ -1036,18 +1049,19 @@ def content_shown_to_you_to_df(reader: ZipArchiveReader, errors: Counter, valida
     Returns
     -------
     pd.DataFrame
-        Columns: ``Category``, ``Name``, ``Link``, ``Date``, newest first.
+        Columns: ``Category``, ``Name``, ``Link``, ``Ad library link``, ``Date``, newest first.
         Empty DataFrame when the files are absent or parsing fails.
 
     Table documentation::
 
         {
-          "summary": "Each row is an item Facebook showed the participant or the participant watched in roughly the last 90 days: posts shown in the feed, videos watched, ads shown, Marketplace items viewed, web pages opened off Facebook. Read from the grouped recently_viewed file (exports up to June 2026) and, from September 2026, from the split content_that_has_been_shown_to_you_in_your_feed (Posts / Videos / Links lists), ads and shows_you_have_watched files; every file present contributes rows. Marketplace activity counters that carry only a date are not rows.",
-          "source_file": "logged_information/interactions/recently_viewed.json (grouped, up to June 2026); content_that_has_been_shown_to_you_in_your_feed.json + ads.json + shows_you_have_watched.json (split, from September 2026); .html twins",
+          "summary": "Each row is an item Facebook showed the participant or the participant watched in roughly the last 90 days: posts shown in the feed, videos watched, ads shown, Marketplace items viewed, web pages opened off Facebook. Read from the grouped recently_viewed file (exports up to June 2026) and, from September 2026, from the split content_that_has_been_shown_to_you_in_your_feed (Posts / Videos / Links lists), ads and shows_you_have_watched files (ads from December 2026 are in ads_information/ads_viewed); every file present contributes rows. Marketplace activity counters that carry only a date are not rows.",
+          "source_file": "logged_information/interactions/recently_viewed.json (grouped, up to June 2026); content_that_has_been_shown_to_you_in_your_feed.json + ads.json + shows_you_have_watched.json (split, from September 2026); ads_information/ads_viewed.json (ads, from December 2026); .html twins",
           "columns": {
             "Category": "The export's section or list name for the item (e.g. Posts that have been shown to you in your Feed, Posts, Videos, Ads, Videos you have watched, Marketplace Items).",
             "Name": "Name or title of the item as the export gives it.",
             "Link": "URL of the item (the share URL for web pages opened off Facebook).",
+            "Ad library link": "Address of the ad in Meta's public Ad Library, where the export gives one; empty for posts and videos.",
             "Date": "ISO 8601 timestamp of when the item was shown or watched."
           }
         }
@@ -1068,14 +1082,17 @@ def content_shown_to_you_to_df(reader: ZipArchiveReader, errors: Counter, valida
             "Category": {"en": "Category", "nl": "Categorie"},
             "Name": {"en": "Name", "nl": "Naam"},
             "Link": {"en": "Link", "nl": "Link"},
+            "Ad library link": {"en": "Ad library link", "nl": "Link naar ad library"},
             "Date": {"en": "Date", "nl": "Datum en tijd"}
           },
           "inputs": [
             "logged_information/interactions/ads.json",
+            "ads_information/ads_viewed.json",
             "logged_information/interactions/content_that_has_been_shown_to_you_in_your_feed.json",
             "logged_information/interactions/recently_viewed.json",
             "logged_information/interactions/shows_you_have_watched.json",
             "logged_information/interactions/ads.html",
+            "ads_information/ads_viewed.html",
             "logged_information/interactions/content_that_has_been_shown_to_you_in_your_feed.html",
             "logged_information/interactions/recently_viewed.html",
             "logged_information/interactions/shows_you_have_watched.html"
@@ -1089,12 +1106,13 @@ def content_shown_to_you_to_df(reader: ZipArchiveReader, errors: Counter, valida
 
 
 def _content_shown_json(reader: ZipArchiveReader, errors: Counter) -> pd.DataFrame:
-    datapoints: list[tuple[str, str, str, str]] = []
+    datapoints: list[tuple[str, str, str, str, str]] = []
 
-    sources: list[tuple[str, Callable[..., list[tuple[str, str, str, str]]]]] = [
+    sources: list[tuple[str, Callable[..., list[tuple[str, str, str, str, str]]]]] = [
         (_RECENTLY_VIEWED_JSON, _content_shown_grouped_json),
         (_CONTENT_SHOWN_FEED_JSON, _content_shown_feed_json),
         (_ADS_JSON, _content_shown_ads_json),
+        (_ADS_VIEWED_JSON, _content_shown_ads_json),
         (_SHOWS_WATCHED_JSON, _content_shown_shows_json),
     ]
     for member, read in sources:
@@ -1113,7 +1131,7 @@ def _content_shown_json(reader: ZipArchiveReader, errors: Counter) -> pd.DataFra
     return pd.DataFrame()
 
 
-def _content_shown_grouped_json(d, errors: Counter) -> list[tuple[str, str, str, str]]:
+def _content_shown_grouped_json(d, errors: Counter) -> list[tuple[str, str, str, str, str]]:
     """Rows of the grouped ``recently_viewed`` file: ``{"recently_viewed":
     [group…]}`` where a group has ``entries`` or ``children`` (never both)."""
     rows = []
@@ -1128,12 +1146,13 @@ def _content_shown_grouped_json(d, errors: Counter) -> list[tuple[str, str, str,
                     category,
                     eh.fix_latin1_string(data.get("name", "")),
                     data.get("uri") or data.get("share") or "",
+                    "",
                     eh.epoch_to_datetime_string(entry["timestamp"], errors=errors),
                 ))
     return rows
 
 
-def _content_shown_feed_json(d, errors: Counter) -> list[tuple[str, str, str, str]]:
+def _content_shown_feed_json(d, errors: Counter) -> list[tuple[str, str, str, str, str]]:
     """Rows of the feed file: one record whose ``label_values`` are the lists
     (``{label: "Posts", vec: [{dict: [{label: "Event", value}, {label: "URL",
     value, href}, {label: "Time", timestamp_value}]}…]}``); the list label
@@ -1152,18 +1171,19 @@ def _content_shown_feed_json(d, errors: Counter) -> list[tuple[str, str, str, st
                         link = entry.get("href") or entry.get("value", "")
                     elif label == "Time":
                         date = eh.epoch_to_datetime_string(entry.get("timestamp_value", ""), errors=errors)
-                rows.append((category, eh.fix_latin1_string(name), link, date))
+                rows.append((category, eh.fix_latin1_string(name), link, "", date))
     return rows
 
 
-def _content_shown_records_json(d, category: str, name_label: str, errors: Counter) -> list[tuple[str, str, str, str]]:
+def _content_shown_records_json(d, category: str, name_label: str, errors: Counter) -> list[tuple[str, str, str, str, str]]:
     """Rows of a split file of ``{timestamp?, label_values: [{label, value,
     href?} | {label: "Time", timestamp_value}]}`` records: the name is the
     *name_label* value (its ``href``, if any, the link), a ``URL`` entry the
-    link, a ``Time`` entry the date, else the record's own ``timestamp``."""
+    link, an ``Ad library public URL`` entry the library link (``href``, else
+    ``value``), a ``Time`` entry the date, else the record's own ``timestamp``."""
     rows = []
     for record in _records(d):
-        name = link = ""
+        name = link = library = ""
         date = eh.epoch_to_datetime_string(record.get("timestamp", ""), errors=errors)
         for lv in record.get("label_values", []):
             label = lv.get("label")
@@ -1172,27 +1192,30 @@ def _content_shown_records_json(d, category: str, name_label: str, errors: Count
                 link = lv.get("href") or link
             elif label == "URL":
                 link = lv.get("href") or lv.get("value", "")
+            elif label == _AD_LIBRARY_LABEL:
+                library = lv.get("href") or lv.get("value", "")
             elif label == "Time":
                 date = eh.epoch_to_datetime_string(lv.get("timestamp_value", ""), errors=errors)
-        rows.append((category, eh.fix_latin1_string(name), link, date))
+        rows.append((category, eh.fix_latin1_string(name), link, library, date))
     return rows
 
 
-def _content_shown_ads_json(d, errors: Counter) -> list[tuple[str, str, str, str]]:
+def _content_shown_ads_json(d, errors: Counter) -> list[tuple[str, str, str, str, str]]:
     return _content_shown_records_json(d, _ADS_CATEGORY, "Ad", errors)
 
 
-def _content_shown_shows_json(d, errors: Counter) -> list[tuple[str, str, str, str]]:
+def _content_shown_shows_json(d, errors: Counter) -> list[tuple[str, str, str, str, str]]:
     return _content_shown_records_json(d, _SHOWS_WATCHED_CATEGORY, "Title", errors)
 
 
 def _content_shown_html(reader: ZipArchiveReader, errors: Counter) -> pd.DataFrame:
-    datapoints: list[tuple[str, str, str, str]] = []
+    datapoints: list[tuple[str, str, str, str, str]] = []
 
-    sources: list[tuple[str, Callable[..., list[tuple[str, str, str, str]]]]] = [
+    sources: list[tuple[str, Callable[..., list[tuple[str, str, str, str, str]]]]] = [
         (_RECENTLY_VIEWED_HTML, _content_shown_grouped_html),
         (_CONTENT_SHOWN_FEED_HTML, _content_shown_feed_html),
         (_ADS_HTML, _content_shown_ads_html),
+        (_ADS_VIEWED_HTML, _content_shown_ads_html),
         (_SHOWS_WATCHED_HTML, _content_shown_shows_html),
     ]
     for member, read in sources:
@@ -1211,7 +1234,7 @@ def _content_shown_html(reader: ZipArchiveReader, errors: Counter) -> pd.DataFra
     return pd.DataFrame()
 
 
-def _content_shown_grouped_html(tree, errors: Counter) -> list[tuple[str, str, str, str]]:
+def _content_shown_grouped_html(tree, errors: Counter) -> list[tuple[str, str, str, str, str]]:
     """Rows of the grouped ``recently_viewed`` page. A record is a leaf
     ``section._a6-g`` (no section inside it): the name is the first non-empty
     div of its ``_a6-p`` body, the link the footer's anchor, the time the
@@ -1229,11 +1252,11 @@ def _content_shown_grouped_html(tree, errors: Counter) -> list[tuple[str, str, s
         name = name_divs[0].text.strip() if name_divs and name_divs[0].text else ""
         hrefs = eh.xpath_nodes(leaf, ".//footer//a/@href")
         link = str(hrefs[0]) if hrefs else ""
-        rows.append((category, name, link, date))
+        rows.append((category, name, link, "", date))
     return rows
 
 
-def _content_shown_feed_html(tree, errors: Counter) -> list[tuple[str, str, str, str]]:
+def _content_shown_feed_html(tree, errors: Counter) -> list[tuple[str, str, str, str, str]]:
     """Rows of the feed page. Each item is a leaf ``section._a6-g`` holding an
     Event / URL / Time table (the time a display timestamp in the cell, no
     footer); the items of a list sit inside a colspan label cell of the
@@ -1250,16 +1273,17 @@ def _content_shown_feed_html(tree, errors: Counter) -> list[tuple[str, str, str,
             category,
             values.get("Event", ""),
             hrefs.get("URL") or values.get("URL", ""),
+            "",
             eh.meta_html_timestamp_to_datetime_string(values.get("Time", ""), errors=errors),
         ))
     return rows
 
 
-def _content_shown_records_html(tree, category: str, name_label: str, errors: Counter) -> list[tuple[str, str, str, str]]:
+def _content_shown_records_html(tree, category: str, name_label: str, errors: Counter) -> list[tuple[str, str, str, str, str]]:
     """Rows of a split page of records: one top-level ``section._a6-g`` per
     record with a label/value table and a footer. The name is the
     *name_label* cell (its anchor, if it is a link row, the link), a ``URL``
-    row the link; the date is a ``Time`` cell when there is one (``ads``
+    row the link, an ``Ad library public URL`` row the library link; the date is a ``Time`` cell when there is one (``ads``
     writes an empty footer), else the footer's ``_a72d``."""
     rows = []
     for section in eh.xpath_nodes(tree, "//section[contains(@class, '_a6-g') and not(ancestor::section)]"):
@@ -1271,16 +1295,17 @@ def _content_shown_records_html(tree, category: str, name_label: str, errors: Co
             category,
             values.get(name_label, ""),
             hrefs.get(name_label) or hrefs.get("URL") or values.get("URL", ""),
+            hrefs.get(_AD_LIBRARY_LABEL) or values.get(_AD_LIBRARY_LABEL, ""),
             date or _section_timestamp(section, errors),
         ))
     return rows
 
 
-def _content_shown_ads_html(tree, errors: Counter) -> list[tuple[str, str, str, str]]:
+def _content_shown_ads_html(tree, errors: Counter) -> list[tuple[str, str, str, str, str]]:
     return _content_shown_records_html(tree, _ADS_CATEGORY, "Ad", errors)
 
 
-def _content_shown_shows_html(tree, errors: Counter) -> list[tuple[str, str, str, str]]:
+def _content_shown_shows_html(tree, errors: Counter) -> list[tuple[str, str, str, str, str]]:
     return _content_shown_records_html(tree, _SHOWS_WATCHED_CATEGORY, "Title", errors)
 
 
@@ -2208,7 +2233,7 @@ def pages_youve_liked_to_df(reader: ZipArchiveReader, errors: Counter, validatio
 
         {
           "summary": "Each row represents a Facebook Page the participant has liked, including the page name, URL, and timestamp.",
-          "source_file": "pages_you_ve_liked.json / pages_you've_liked.html",
+          "source_file": "pages_you've_liked.json / pages_you've_liked.html",
           "columns": {
             "Name": "Name of the liked Facebook Page.",
             "URL": "URL of the liked Facebook Page.",
@@ -2492,10 +2517,48 @@ def _comments_html(reader: ZipArchiveReader, errors: Counter) -> pd.DataFrame:
     return pd.DataFrame()
 
 
+_LIKES_COLUMNS = ["Title", "Reaction", "Name", "Group", "URL", "Post title", "Timestamp"]
+_LIKES_JSON = "comments_and_reactions/likes_and_reactions.json"
+_LIKES_HTML = "comments_and_reactions/likes_and_reactions.html"
+#: Largest unnumbered likes page, in bytes, that is read. The page is parsed whole,
+#: and a parsed page costs about 12 to 15 times its size in memory. Meta does not
+#: split this page as it splits the numbered ones, so it grows with the account.
+#: Above the limit the page is not read: nothing of it is decompressed or parsed.
+_LIKES_HTML_MAX_BYTES = 8 * 1024 * 1024
+_LIKES_NUMBERED_JSON = r"(^|/)likes_and_reactions_\d+\.json$"
+_POST_TITLE_LABELS = ("Title", "Album title")
+
+_REACTION_WORDS = {"like": "Like", "love": "Love", "haha": "Haha", "wow": "Wow", "sorry": "Sad",
+                   "sad": "Sad", "anger": "Angry", "angry": "Angry", "none": ""}
+
+Key = int | str | None
+
+
+def _reaction_word(raw: str) -> str:
+    """The word donated for a reaction, whichever spelling the export used.
+
+    The numbered files write ``LIKE`` and ``SORRY``, the unnumbered file writes
+    ``Like`` and ``Sad`` and the HTML icons are named ``like`` and ``sorry``;
+    all of them map case-insensitively onto one spelling. ``none`` is no
+    reaction; any other word is capitalised.
+    """
+    word = (raw or "").strip()
+    return _REACTION_WORDS.get(word.lower(), word.capitalize())
+
+
 def likes_and_reactions_to_df(reader: ZipArchiveReader, errors: Counter, validation=None) -> pd.DataFrame:
     """Extract likes and reactions with titles from Facebook.
 
-    Reads ``likes_and_reactions_x`` numbered files.
+    Reads ``likes_and_reactions_x`` numbered files and, where the export has
+    it, the unnumbered ``likes_and_reactions.json`` (or ``.html``). Both JSON
+    files are read one record at a time; each HTML page is parsed whole. A like
+    found in both, with the same timestamp, is one row.
+
+    The unnumbered HTML page is not split and grows with the account, so a page
+    over ``_LIKES_HTML_MAX_BYTES`` is not read and counts one error. The table
+    then holds the rows of the numbered pages, with ``Name``, ``Group``, ``URL``
+    and ``Post title`` empty; a like only that page holds is not donated, and an
+    export with only that page gives no rows.
 
     Parameters
     ----------
@@ -2508,17 +2571,22 @@ def likes_and_reactions_to_df(reader: ZipArchiveReader, errors: Counter, validat
     Returns
     -------
     pd.DataFrame
-        Columns: ``Title``, ``Reaction``, ``Timestamp``.
-        Empty DataFrame when no matching files are found or parsing fails.
+        Columns: ``Title``, ``Reaction``, ``Name``, ``Group``, ``URL``,
+        ``Post title``, ``Timestamp``.
+        Empty DataFrame when no matching files are found.
 
     Table documentation::
 
         {
-          "summary": "Each row represents a post the participant liked or reacted to on Facebook, including the post title, reaction type, and timestamp.",
-          "source_file": "likes_and_reactions_1.json (and numbered variants) / likes_and_reactions_*.html",
+          "summary": "Each row represents a post the participant liked or reacted to on Facebook: the sentence describing the like, the reaction, who or what was liked and the time. A like found in both the numbered and the unnumbered JSON file is one row.",
+          "source_file": "likes_and_reactions_1.json (and numbered variants) + likes_and_reactions.json (unnumbered, where present) / likes_and_reactions_*.html + likes_and_reactions.html (unnumbered, where present)",
           "columns": {
-            "Title": "Title of the post that was liked or reacted to.",
-            "Reaction": "Type of reaction (e.g. Like, Love, Haha).",
+            "Title": "Sentence describing the like, from the numbered files; empty for a like only the unnumbered file holds.",
+            "Reaction": "Type of reaction (Like, Love, Haha, Wow, Sad, Angry, Care).",
+            "Name": "Name of the owner or author of what was liked; empty when the export gives none.",
+            "Group": "Name of the group the post was made in; empty for a post outside a group.",
+            "URL": "Address of the post that was liked.",
+            "Post title": "Title of the post, or else of its album, where the export gives one.",
             "Timestamp": "ISO 8601 timestamp of when the reaction was made."
           }
         }
@@ -2538,9 +2606,15 @@ def likes_and_reactions_to_df(reader: ZipArchiveReader, errors: Counter, validat
           "headers": {
             "Title": {"en": "Title", "nl": "Titel"},
             "Reaction": {"en": "Reaction", "nl": "Reactie"},
+            "Name": {"en": "Name", "nl": "Naam"},
+            "Group": {"en": "Group", "nl": "Groep"},
+            "URL": {"en": "URL", "nl": "URL"},
+            "Post title": {"en": "Post title", "nl": "Titel van post"},
             "Timestamp": {"en": "Date", "nl": "Datum en tijd"}
           },
           "inputs": [
+            "comments_and_reactions/likes_and_reactions.json",
+            "comments_and_reactions/likes_and_reactions.html",
             "re:(^|/)likes_and_reactions_\\\\d+\\\\.json$",
             "re:(^|/)likes_and_reactions_\\\\d+\\\\.html$"
           ]
@@ -2552,48 +2626,243 @@ def likes_and_reactions_to_df(reader: ZipArchiveReader, errors: Counter, validat
     return _sort_by_date(_likes_and_reactions_json(reader, errors), "Timestamp")
 
 
+def _likes_entry(record: dict, label: str) -> dict:
+    """The first plain ``label_values`` entry of *record* with this label."""
+    for entry in record.get("label_values") or []:
+        if entry.get("label") == label:
+            return entry
+    return {}
+
+
+def _likes_block_name(record: dict, title: str) -> str:
+    """The ``Name`` inside the nested block of *record* titled *title*; ``""`` when there is none."""
+    for entry in record.get("label_values") or []:
+        if entry.get("title") != title:
+            continue
+        for inner in entry.get("dict") or []:
+            for item in inner.get("dict") or []:
+                if item.get("label") == "Name":
+                    return eh.fix_latin1_string(item.get("value") or "")
+    return ""
+
+
+def _likes_unnumbered_json(reader: ZipArchiveReader, errors: Counter) -> Iterator[tuple[int | None, list[str]]]:
+    """One ``(timestamp, row)`` per like of the unnumbered file, read one record at a time.
+
+    A record that cannot be read, or whose timestamp is a list or an object,
+    is counted and skipped; the rows of the others are kept. The row's
+    ``Title`` is empty: only the numbered files hold the sentence.
+    """
+    for record in reader.json_records(_LIKES_JSON):
+        try:
+            key = record.get("timestamp")
+            hash(key)
+            reaction = _reaction_word(_likes_entry(record, "Reaction").get("value") or "")
+            url_entry = _likes_entry(record, "URL")
+            url = url_entry.get("href") or url_entry.get("value") or ""
+            name = (eh.fix_latin1_string(_likes_entry(record, "Name").get("value") or "")
+                    or _likes_block_name(record, "Owner") or _likes_block_name(record, "Author"))
+            group = _likes_block_name(record, "Group")
+            post_title = ""
+            for label in _POST_TITLE_LABELS:
+                post_title = _likes_entry(record, label).get("value") or ""
+                if post_title:
+                    break
+            timestamp = eh.epoch_to_datetime_string(record.get("timestamp"), errors=errors)
+            row = ["", reaction, name, group, url, eh.fix_latin1_string(post_title), timestamp]
+            yield key, row
+        except Exception as e:
+            logger.error("Exception caught: %s", e)
+            errors[type(e).__name__] += 1
+
+
+def _likes_numbered_json(reader: ZipArchiveReader, errors: Counter) -> Iterator[tuple[int | None, str, str, str]]:
+    """One ``(timestamp, sentence, reaction, datetime)`` per like of the numbered files.
+
+    The files are read one after another and each record on its own; a record
+    that cannot be read, or whose timestamp is a list or an object, is counted
+    and skipped.
+    """
+    for record in reader.json_records_all(_LIKES_NUMBERED_JSON):
+        try:
+            key = record.get("timestamp")
+            hash(key)
+            denested_dict = eh.dict_denester(record)
+            yield (
+                key,
+                eh.fix_latin1_string(eh.find_item(denested_dict, "title")),
+                _reaction_word(eh.fix_latin1_string(eh.find_item(denested_dict, "reaction-reaction"))),
+                eh.epoch_to_datetime_string(eh.find_item(denested_dict, "timestamp"), errors=errors),
+            )
+        except Exception as e:
+            logger.error("Exception caught: %s", e)
+            errors[type(e).__name__] += 1
+
+
+def _merge_likes(
+    unnumbered: Iterable[tuple[Key, list[str]]],
+    numbered: Iterable[tuple[Key, str, str, str]],
+) -> list[tuple[str, ...]]:
+    """Merge the likes of the unnumbered file with those of the numbered files.
+
+    A like in both files has the same timestamp, to the second. Every
+    unnumbered row is kept and indexed by its key. A numbered item whose key
+    belongs to exactly one unnumbered row that no item has claimed yet puts
+    its sentence into that row's ``Title`` and, if the row has none, its
+    reaction into ``Reaction``; the rows are changed in place as the items
+    arrive. If a second item claims the same row the match is not trustworthy:
+    the row gets its empty ``Title`` and its own ``Reaction`` back, the key is
+    ambiguous and every item with it is dropped. Items with any other key,
+    including none, are rows of their own. The numbered items are taken one at
+    a time and never collected; only the unnumbered rows are held.
+    """
+    rows: list[list[str]] = []
+    index: dict[Key, int] = {}
+    ambiguous: set[Key] = set()
+    own_reaction: dict[int, str] = {}  # rows an item has claimed, with the reaction the file gave
+
+    for key, row in unnumbered:
+        rows.append(row)
+        if key is None or key == "":
+            continue
+        if key in index:
+            ambiguous.add(key)
+        else:
+            index[key] = len(rows) - 1
+
+    extra: list[tuple[str, ...]] = []
+    for key, sentence, reaction, timestamp in numbered:
+        if key is not None and key != "" and key not in ambiguous and key in index:
+            position = index[key]
+            row = rows[position]
+            if position in own_reaction:
+                row[0] = ""
+                row[1] = own_reaction[position]
+                ambiguous.add(key)
+            else:
+                own_reaction[position] = row[1]
+                row[0] = sentence
+                if not row[1]:
+                    row[1] = reaction
+            continue
+        if key is not None and key != "" and key in ambiguous:
+            continue
+        extra.append((sentence, reaction, "", "", "", "", timestamp))
+
+    return [tuple(row) for row in rows] + extra
+
+
 def _likes_and_reactions_json(reader: ZipArchiveReader, errors: Counter) -> pd.DataFrame:
-    out = pd.DataFrame()
-    datapoints = []
+    rows = _merge_likes(_likes_unnumbered_json(reader, errors), _likes_numbered_json(reader, errors))
+    return pd.DataFrame(rows, columns=_LIKES_COLUMNS)  # pyright: ignore
 
-    results = reader.json_all(r"(^|/)likes_and_reactions_\d+\.json$")
-    if not results:
-        return pd.DataFrame()
 
+def _nested_names_html(section) -> dict[str, str]:
+    """The name inside each headed block nested in one record of the unnumbered page.
+
+    Every descendant ``section`` with an ``h2`` child is a block (``Owner``,
+    ``Author``, ``Group``), named by its heading. Its name is the value cell of
+    the first row of the block whose label reads ``Name`` (the block written as a
+    table of rows) or else the ``_a6-p`` div inside the div that follows the label
+    div reading ``Name``. A block without a name is left out.
+    """
+    names: dict[str, str] = {}
+    for block in eh.xpath_nodes(section, ".//section[h2]"):
+        heading_nodes = eh.xpath_nodes(block, "h2")
+        heading = heading_nodes[0].text.strip() if heading_nodes[0].text else ""
+        if not heading or heading in names:
+            continue
+        name = ""
+        cells = eh.xpath_nodes(
+            block, "(.//tr[td[contains(@class, '_a6_q') and normalize-space(text())='Name']])[1]"
+                   "/td[contains(@class, '_a6_r')]")
+        if cells:
+            name = cells[0].text.strip() if cells[0].text else ""
+        else:
+            divs = eh.xpath_nodes(
+                block, "(.//div[contains(@class, '_a6_q') and normalize-space(text())='Name'])[1]"
+                       "/following-sibling::div[1]//div[contains(@class, '_a6-p')]")
+            if divs:
+                name = divs[0].text.strip() if divs[0].text else ""
+        if name:
+            names[heading] = name
+    return names
+
+
+def _likes_unnumbered_html(reader: ZipArchiveReader, errors: Counter) -> list[tuple[Key, list[str]]]:
+    """One ``(timestamp, row)`` per like of the unnumbered page.
+
+    The page is parsed whole and let go before the rows are returned, so only
+    the rows are held. Its size is taken from the zip's directory first, and a
+    page larger than ``_LIKES_HTML_MAX_BYTES`` is not read: it counts one
+    ``LikesHtmlPageTooLarge`` error and yields nothing. The table then holds
+    the rows of the numbered pages only, with ``Name``, ``Group``, ``URL`` and
+    ``Post title`` empty. A like only this page holds is not donated, and an
+    export with no numbered page gives no rows. A page that cannot be read or
+    parsed is counted once and yields nothing; a record that cannot be read is
+    counted and skipped, and the rows of the others are kept. The row's
+    ``Title`` is empty: only the numbered pages hold the sentence.
+    """
+    size = reader.member_size(_LIKES_HTML)
+    if size is None:
+        return []
+    if size > _LIKES_HTML_MAX_BYTES:
+        logger.error("Unnumbered likes page is over the size limit; not read")
+        errors["LikesHtmlPageTooLarge"] += 1
+        return []
+    result = reader.raw(_LIKES_HTML)
+    if not result.found:
+        return []
+    rows: list[tuple[Key, list[str]]] = []
     try:
-        for result in results:
-            for item in result.data:
-                denested_dict = eh.dict_denester(item)
-
-                datapoints.append((
-                    eh.fix_latin1_string(eh.find_item(denested_dict, "title")),
-                    eh.fix_latin1_string(eh.find_item(denested_dict, "reaction-reaction")),
-                    eh.epoch_to_datetime_string(eh.find_item(denested_dict, "timestamp"), errors=errors),
-                ))
-
+        tree = etree.HTML(result.data.read())
+        sections = eh.xpath_nodes(tree, "//section[contains(@class, '_a6-g') and not(ancestor::section)]")
+        for section in sections:
+            try:
+                values, hrefs = _leaf_fields(section, own_rows_only=True)
+                nested = _nested_names_html(section)
+                post_title = ""
+                for label in _POST_TITLE_LABELS:
+                    post_title = values.get(label, "")
+                    if post_title:
+                        break
+                timestamp = _section_timestamp(section, errors)
+                row = [
+                    "",
+                    _reaction_word(values.get("Reaction", "")),
+                    values.get("Name", "") or nested.get("Owner", "") or nested.get("Author", ""),
+                    nested.get("Group", ""),
+                    hrefs.get("URL") or values.get("URL", ""),
+                    post_title,
+                    timestamp,
+                ]
+                rows.append((timestamp or None, row))
+            except Exception as e:
+                logger.error("Exception caught: %s", e)
+                errors[type(e).__name__] += 1
     except Exception as e:
         logger.error("Exception caught: %s", e)
         errors[type(e).__name__] += 1
-        return pd.DataFrame()
-
-    out = pd.DataFrame(datapoints, columns=["Title", "Reaction", "Timestamp"]) #pyright: ignore
-
-    return out
+    return rows
 
 
-def _likes_and_reactions_html(reader: ZipArchiveReader, errors: Counter) -> pd.DataFrame:
-    results = reader.raw_all(r"(^|/)likes_and_reactions_\d+\.html$")
-    if not results:
-        return pd.DataFrame()
+def _likes_numbered_html(reader: ZipArchiveReader, errors: Counter) -> Iterator[tuple[Key, str, str, str]]:
+    """One ``(timestamp, sentence, reaction, datetime)`` per like of the numbered pages.
 
-    datapoints = []
-
-    try:
-        for result in results:
+    Each page is parsed whole, one after another, and its records are yielded
+    one at a time. A page that cannot be read or parsed is counted once and ends
+    that page only; a record that cannot be read is counted and skipped.
+    """
+    for result in reader.raw_all(r"(^|/)likes_and_reactions_\d+\.html$"):
+        try:
             tree = etree.HTML(result.data.read())
-
             sections = eh.xpath_nodes(tree, "//section[contains(@class, '_a6-g') and .//h2]")
-            for section in sections:
+        except Exception as e:
+            logger.error("Exception caught: %s", e)
+            errors[type(e).__name__] += 1
+            continue
+        for section in sections:
+            try:
                 h2 = section.xpath(".//h2")
                 title = h2[0].text.strip() if h2 and h2[0].text else ""
 
@@ -2603,19 +2872,22 @@ def _likes_and_reactions_html(reader: ZipArchiveReader, errors: Counter) -> pd.D
                 if img:
                     fname = img[0].rsplit("/", 1)[-1] if "/" in img[0] else img[0]
                     reaction = fname.rsplit(".", 1)[0] if "." in fname else fname
-                    reaction = reaction.capitalize()
+                    reaction = _reaction_word(reaction)
                 timestamp = _section_timestamp(section, errors)
+                yield (timestamp or None), title, reaction, timestamp
+            except Exception as e:
+                logger.error("Exception caught: %s", e)
+                errors[type(e).__name__] += 1
 
-                datapoints.append((title, reaction, timestamp))
 
-        if datapoints:
-            return pd.DataFrame(datapoints, columns=["Title", "Reaction", "Timestamp"])  # pyright: ignore
-
-    except Exception as e:
+def _likes_and_reactions_html(reader: ZipArchiveReader, errors: Counter) -> pd.DataFrame:
+    try:
+        rows = _merge_likes(_likes_unnumbered_html(reader, errors), _likes_numbered_html(reader, errors))
+        return pd.DataFrame(rows, columns=_LIKES_COLUMNS)  # pyright: ignore
+    except Exception as e:  # last resort; each page and record is already guarded
         logger.error("Exception caught: %s", e)
         errors[type(e).__name__] += 1
-
-    return pd.DataFrame()
+        return pd.DataFrame(columns=_LIKES_COLUMNS)  # pyright: ignore
 
 
 def your_comment_active_days_to_df(reader: ZipArchiveReader, errors: Counter, validation=None) -> pd.DataFrame:
@@ -4074,18 +4346,20 @@ def advertisers_youve_interacted_with_to_df(reader: ZipArchiveReader, errors: Co
     Returns
     -------
     pd.DataFrame
-        Columns: ``Action``, ``Title``, ``URL``, ``Timestamp``.
+        Columns: ``Action``, ``Title``, ``URL``, ``Ad library URL``,
+        ``Timestamp``.
         Empty DataFrame when the file is absent or parsing fails.
 
     Table documentation::
 
         {
-          "summary": "Each row represents an ad the participant clicked or engaged with on Facebook, including the action taken, ad title, URL, and timestamp.",
+          "summary": "Each row represents an ad the participant clicked or engaged with on Facebook, including the action taken, ad title, URL, ad library URL, and timestamp.",
           "source_file": "ads_information/advertisers_you've_interacted_with.json / advertisers_you've_interacted_with.html",
           "columns": {
             "Action": "Type of interaction with the ad (e.g. Click).",
             "Title": "Title of the ad interacted with.",
             "URL": "URL of the ad or post interacted with.",
+            "Ad library URL": "Link to the ad in the Meta Ad Library, when the export gives one; empty otherwise.",
             "Timestamp": "ISO 8601 timestamp of when the interaction occurred."
           }
         }
@@ -4106,6 +4380,7 @@ def advertisers_youve_interacted_with_to_df(reader: ZipArchiveReader, errors: Co
             "Action": {"en": "Action", "nl": "Actie"},
             "Title": {"en": "Title", "nl": "Titel"},
             "URL": {"en": "URL", "nl": "URL"},
+            "Ad library URL": {"en": "Ad library URL", "nl": "URL in ad library"},
             "Timestamp": {"en": "Date", "nl": "Datum en tijd"}
           },
           "inputs": [
@@ -4130,19 +4405,22 @@ def _advertisers_youve_interacted_with_json(reader: ZipArchiveReader, errors: Co
     datapoints = []
 
     try:
-        for item in d:
-            label_values = item.get("label_values", [])
-            lv_map = {}
-            for lv in label_values:
-                lv_map[lv.get("label", "")] = lv.get("value", "")
+        for item in _records(d):
+            entries = {lv.get("label", ""): lv for lv in item.get("label_values", [])}
+
+            def link(label: str) -> str:
+                entry = entries.get(label, {})
+                return entry.get("href") or entry.get("value") or ""
+
             datapoints.append((
-                eh.fix_latin1_string(lv_map.get("Action", "")),
-                eh.fix_latin1_string(lv_map.get("Title", "")),
-                lv_map.get("URL", ""),
+                eh.fix_latin1_string(entries.get("Action", {}).get("value", "")),
+                eh.fix_latin1_string(entries.get("Title", {}).get("value", "")),
+                link("URL"),
+                link(_AD_LIBRARY_LABEL),
                 eh.epoch_to_datetime_string(item.get("timestamp", ""), errors=errors),
             ))
 
-        out = pd.DataFrame(datapoints, columns=["Action", "Title", "URL", "Timestamp"]) #pyright: ignore
+        out = pd.DataFrame(datapoints, columns=["Action", "Title", "URL", "Ad library URL", "Timestamp"]) #pyright: ignore
 
     except Exception as e:
         logger.error("Exception caught: %s", e)
@@ -4164,36 +4442,18 @@ def _advertisers_youve_interacted_with_html(reader: ZipArchiveReader, errors: Co
         # Each top-level section contains a table with key-value rows and a footer with timestamp
         sections = eh.xpath_nodes(tree, "//section[contains(@class, '_a6-g') and .//table and .//footer]")
         for section in sections:
-            kv_rows = section.xpath(".//tr[td[contains(@class, '_a6_q') and not(@colspan)] and td[contains(@class, '_a6_r')]]")
-            lv_map = {}
-            for row in kv_rows:
-                label_td = row.xpath("td[contains(@class, '_a6_q')]")
-                value_td = row.xpath("td[contains(@class, '_a6_r')]")
-                label = label_td[0].text.strip() if label_td and label_td[0].text else ""
-                value = value_td[0].text.strip() if value_td and value_td[0].text else ""
-                if label:
-                    lv_map[label] = value
-
-            # URL is in a colspan td with an <a> tag
-            url_anchors = section.xpath(".//td[contains(@class, '_a6_q') and @colspan]//a/@href")
-            url = ""
-            for href in url_anchors:
-                if href:
-                    url = href
-                    break
-
-            # Timestamp from footer
-            timestamp = _section_timestamp(section, errors)
+            values, hrefs = _leaf_fields(section)
 
             datapoints.append((
-                lv_map.get("Action", ""),
-                lv_map.get("Title", ""),
-                url,
-                timestamp,
+                values.get("Action", ""),
+                values.get("Title", ""),
+                hrefs.get("URL") or values.get("URL", ""),
+                hrefs.get(_AD_LIBRARY_LABEL) or values.get(_AD_LIBRARY_LABEL, ""),
+                _section_timestamp(section, errors),
             ))
 
         if datapoints:
-            return pd.DataFrame(datapoints, columns=["Action", "Title", "URL", "Timestamp"])  # pyright: ignore
+            return pd.DataFrame(datapoints, columns=["Action", "Title", "URL", "Ad library URL", "Timestamp"])  # pyright: ignore
 
     except Exception as e:
         logger.error("Exception caught: %s", e)
@@ -4470,7 +4730,7 @@ def _items_viewed_html(reader: ZipArchiveReader, errors: Counter) -> pd.DataFram
 
 #: Free-text columns that may carry the account holder's name, their username or an
 #: e-mail address; ``extraction()`` redacts them before the tables are shown.
-TEXT_COLUMNS = ["Title", "Comment", "Post", "Reaction", "Name", "Search term"]
+TEXT_COLUMNS = ["Title", "Comment", "Post", "Reaction", "Name", "Group", "Post title", "Search term"]
 
 #: Columns that hold a link. Only the username or the account id is redacted from
 #: these, so that a link to the account holder's own profile or post does not name
