@@ -3175,6 +3175,7 @@ def your_posts_check_ins_to_df(reader: ZipArchiveReader, errors: Counter, valida
 
 
 def _your_posts_check_ins_json(reader: ZipArchiveReader, errors: Counter) -> pd.DataFrame:
+    out = pd.DataFrame()
     datapoints = []
 
     def _parse_items(d: list) -> None:
